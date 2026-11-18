@@ -623,7 +623,7 @@ with tab_model:
     |     Delta      |     x        |     x        |     1        |     0.30       |
     |     Omicron    |     x        |     x        |     x        |     1          |
 
-    Projected treatment activity is calculated as collection activity * cross-neutralization coefficient.
+    Projected treatment activity is calculated as collection activity × cross-neutralization coefficient.
 
     --- 
                                                 
@@ -702,9 +702,7 @@ with tab_model:
     Amount of plasma collected during a single donation. \n
     Current default:
     - 0.6 L (600 mL)
-                    
-    Larger volumes produce more doses per donation.
-                    
+                                        
     ---
 
     ### Donations per donor
@@ -783,8 +781,6 @@ with tab_model:
     Individuals initiating prophylaxis
     /
     Target population size
-
-    This metric reflects programme reach rather than biological effectiveness.
 
     ---
 
