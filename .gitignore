@@ -185,3 +185,4 @@ cython_debug/
 .png
 .drawio
 .xlsx
+outputs/

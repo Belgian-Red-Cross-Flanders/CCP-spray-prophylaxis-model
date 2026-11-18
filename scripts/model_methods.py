@@ -2,6 +2,37 @@ import debug_methods
 import numpy as np
 from dataclasses import dataclass
 
+
+TOTAL_HIGH_RISK_POPULATION = 4006739
+# NON-OVERLAPPING CATEGORIES 
+SIXTY_FIVE_PLUS_POPULATION = 2204475
+COMORBIDITIES_POPULATION = 1303881 # 45-64 WITH COMORBIDITIES
+HEALTHCARE_WORKERS = 498383
+
+
+SUBGROUPS = {
+
+    "total_high_risk": {
+        "population": TOTAL_HIGH_RISK_POPULATION,
+        "hospitalization_share": 0.85,  # current assumption
+    },
+
+    "sixty_five_plus": {
+        "population": SIXTY_FIVE_PLUS_POPULATION,
+        "hospitalization_share": 0.75,  # placeholder
+    },
+
+    "comorbidities": {
+        "population": COMORBIDITIES_POPULATION,
+        "hospitalization_share": 0.15,  # placeholder
+    },
+
+    "healthcare_workers": {
+        "population": HEALTHCARE_WORKERS,
+        "hospitalization_share": 0.06,  # from Ferland, rough placeholder
+    }
+}
+
 @dataclass
 class Donor:
     """
@@ -44,40 +75,26 @@ def calculate_adoption(
 
     return adoption
 
-def calculate_populations(
-    H,
-    I,
-    delay_inf_to_hosp,
-    debug=False
-):
-    """
-    Estimate high-risk and general-population infections.
-    """
 
-    # Approximate high-risk infections by shifting observed
-    # hospitalizations backward by the infection-to-hospitalization delay
-    high_risk_population = np.roll(
-        H,
-        -delay_inf_to_hosp
-        ).astype(float)
+def calculate_populations(I):
 
-    # The final days cannot be shifted because future
-    # hospitalization data are unavailable    
-    high_risk_population[-delay_inf_to_hosp:] = 0
 
-    # Remaining infections are assigned to the general population
-    general_population = np.maximum(
-        I - high_risk_population,
-        0
-        )
+    high_risk_population = np.full(
+        len(I),
+        HIGH_RISK_POPULATION,
+        dtype=float
+    )
 
-    if debug:
-        debug_methods.debug_calculate_populations(H, I, delay_inf_to_hosp, high_risk_population, general_population)
+    general_population = np.zeros(
+        len(I),
+        dtype=float
+    )
 
     return (
         high_risk_population,
         general_population
     )
+
 
 
 def build_donation_schedule(
@@ -402,17 +419,15 @@ def get_variant(variant_changes, day):
 
     return variant
 
-def classify_inventory(
+def classify_inventory_high_risk(
     inventory,
     variant_today,
-    high_risk_use_threshold,
     minimum_usable_activity,
     max_storage_age
 ):
     """
     Classifies the batches based on their activity if it would be deployed today (against the currently
-    dominant variant) - if it's enough, it goes to high-risk patients, 
-    if below threshold, goes to general population.
+    dominant variant).
     If end treatment activity is below minimum usable, the batch gets deleted
     """
 
@@ -456,20 +471,11 @@ def classify_inventory(
 
         batch["deploy_activity"] = deploy_activity
 
-        # Reserve high-activity CCP for high-risk patients
+        # CCP remains available 
         if (
-            batch["deploy_activity"]
-            >= high_risk_use_threshold
-        ):
-            batch["treatment_class"] = "high_risk"
-            surviving_inventory.append(batch)
-
-        # Lower-activity CCP remains available for general-population use
-        elif (
             batch["deploy_activity"]
             >= minimum_usable_activity
         ):
-            batch["treatment_class"] = "general"
             surviving_inventory.append(batch)
 
         # Remove batches that fall below the minimum usable activity
@@ -477,31 +483,22 @@ def classify_inventory(
             expired_today += (batch["doses"])
 
     return (surviving_inventory, expired_today)
-    
-def summarize_inventory(
+
+
+def summarize_inventory_high_risk(
     inventory
 ):
     """
-    Calculate the inventory available for high-risk and general-population use.
+    Calculate inventory available for high-risk prophylaxis.
     """
-    high_risk_stock = sum(
+
+    return sum(
         batch["doses"]
         for batch in inventory
-        if batch["treatment_class"] == "high_risk"
     )
 
-    general_stock = sum(
-        batch["doses"]
-        for batch in inventory
-        if batch["treatment_class"] == "general"
-    )
 
-    return (
-        high_risk_stock,
-        general_stock
-    )
-
-def match_fifo_allocate_high_risk(
+def match_fifo_allocate(
     inventory,
     requested_patients,
     doses_per_treatment,
@@ -517,7 +514,7 @@ def match_fifo_allocate_high_risk(
     # Age is only a tiebreaker among equally-matched batches, to keep
     # FIFO-style waste control
     candidates = sorted(
-        (batch for batch in inventory if batch["treatment_class"] == "high_risk"),
+        (batch for batch in inventory),
         key=lambda b: (-b["deploy_activity"], -b["age"])
     )
 
@@ -589,119 +586,6 @@ def match_fifo_allocate_high_risk(
         mean_treatment_activity,
         doses_age)
 
-
-def match_fifo_allocate_general(
-    inventory,
-    general_requested_patients,
-    doses_per_treatment,
-    high_risk_stock,
-    general_stock,
-    variant_today,
-    hr_stock_request_rate,
-    release_threshold,
-    release_fraction
-):
-    """
-    Allocate CCP to the general population using eligible inventory and,
-    when permitted, a released fraction of high-risk stock.
-    """
-    # Batches that are already set aside for general-population use
-    general_candidates = [batch for batch in inventory
-                if batch["treatment_class"] == "general"]
-    # High-risk doses that we can release from the inventory if the high-risk request rate is below the release threshold
-    # This means that the doses requested today are this much lower than the stock that exists today
-    high_risk_candidates =[]
-    released_high_risk_stock = 0
-    if hr_stock_request_rate < release_threshold:
-
-        high_risk_candidates = [
-            batch
-            for batch in inventory
-            if batch["treatment_class"] == "high_risk"
-            ]
-
-        released_high_risk_stock = (release_fraction * high_risk_stock)
-
-    # Prioritize batches with the highest projected activity.
-    # Age is used as a tiebreaker among equally effective batches.    
-    candidates = sorted(
-        general_candidates+high_risk_candidates,
-        key=lambda b: (-b["deploy_activity"], -b["age"])
-        )
-
-    # Capacity calculation (Maximum number of treatment courses available to the
-    # general population today)
-    available_to_general = (general_stock + released_high_risk_stock)
-    max_new_patients = (available_to_general / doses_per_treatment)
-    requested_starts = min(general_requested_patients,max_new_patients)
-    doses_needed = (requested_starts * doses_per_treatment)
-    remaining = doses_needed
-
-    # Running total used to calculate average treatment activity
-    effective_treatments = 0
-    # Store characteristics of allocated CCP units
-    doses_age = []
-
-    # Budget of released high-risk stock
-    remaining_release = released_high_risk_stock
-
-    # Allocate inventory to treatment courses
-    for batch in candidates:
-
-        if remaining <= 0:
-            break
-
-        take = min(
-            batch["doses"],
-            remaining
-        )
-
-        # High-risk stock can only be consumed within the released quota
-        if batch["treatment_class"] == "high_risk":
-            take = min(take, remaining_release)
-            remaining_release -= take
-
-        if take <= 0:
-            continue
-
-        effective_treatments += (
-            take
-            * batch["deploy_activity"]
-        )
-
-        batch["doses"] -= take
-        remaining -= take
-
-        doses_age.append({"doses":take, "age":batch["age"], "deploy_activity":batch["deploy_activity"], "donor_variant":batch["donor_variant"], "patient_variant":variant_today})
-    
-    allocated_doses = (
-        doses_needed - remaining
-    )
-
-    new_patients = (
-        allocated_doses
-        / doses_per_treatment
-    )
-
-    # Mean projected activity of CCP delivered today
-    if allocated_doses > 0:
-
-        mean_treatment_activity = (
-            effective_treatments
-            / allocated_doses
-        )
-
-    else:
-
-        mean_treatment_activity = 0
-
-    return (
-        inventory,
-        new_patients,
-        max_new_patients,
-        allocated_doses,
-        mean_treatment_activity,
-        doses_age)
 
 def remove_empty_batches(
     inventory
@@ -784,29 +668,25 @@ def calculate_supply_coverage(
     # if nobody requests treatment, demand is fully satisfied by definition
     return 1.0
 
-def variant_accounting(inventory):
+
+def variant_accounting_high_risk(inventory):
     """
-    Track inventory by donor variant and treatment eligibility class.
+    Track inventory by donor variant.
     """
     counts = {
-        "wuhan_high_risk": 0,
-        "wuhan_general": 0,
-        "alpha_high_risk": 0,
-        "alpha_general": 0,
-        "delta_high_risk": 0,
-        "delta_general": 0,
-        "omicron_high_risk": 0,
-        "omicron_general": 0
+        "wuhan": 0,
+        "alpha": 0,
+        "delta": 0,
+        "omicron": 0,
     }
 
     for batch in inventory:
 
         variant = batch["donor_variant"]
-        treatment_class = batch["treatment_class"]
         doses = batch["doses"]
 
         # Match the batch to its variant-specific inventory category
-        key = f"{variant.lower()}_{treatment_class}"
+        key = f"{variant.lower()}"
 
         if key in counts:
             counts[key] += doses

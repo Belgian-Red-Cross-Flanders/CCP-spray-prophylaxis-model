@@ -2,18 +2,17 @@ import pandas as pd
 import numpy as np
 import model_methods
 
-def run_model(
+
+def run_model_high_risk(
     H,
     I,
     variant_changes,
+    target_groups = ["total_high_risk"],
     initial_ccp_activity=0.70,
-    high_risk_use_threshold=0.40,
     minimum_usable_activity = 0.05,
     max_storage_age = 730,
     A_max=1.0,
     capacity_per_day=100,
-    release_threshold=0.05,
-    release_fraction=0.05,
     treatment_duration=90,
     potential_donor_rate=0.2,
     over_titre_donor_rate=0.2,
@@ -34,6 +33,64 @@ def run_model(
     CCP prophylaxis and estimate the resulting reduction in hospitalizations.
     """
 
+    # Calibrate a hospitalization risk for the selected target population.
+    #
+    # The model targets one or more predefined subgroups
+    # (e.g. ≥65 years, adults aged 45–64 with comorbidities,
+    # healthcare workers).
+    # The hospitalization risk is then approximated as:
+    #
+    #     target-population hospitalizations
+    #     ----------------------------------
+    #         target population size
+    #
+    # This approximation should be replaced once surveillance data
+    # become available for the target subgroups.
+
+    total_hospitalizations = np.sum(H)
+    high_risk_share_hospitalizations = 0.85  # placeholder for how many of the hospitalizations came from the high-risk population
+
+    # Subgroup selection
+    #
+    # The model can target one or multiple predefined population
+    # groups, specified through target_groups.
+    #
+    # Examples:
+    #
+    #     ["sixty_five_plus"]
+    #
+    #     ["sixty_five_plus", "comorbidities"]
+    #
+    #     ["total_high_risk"]
+    #
+    # Each subgroup contributes:
+    #   - a population size
+    #   - a placeholder share of hospitalizations
+    #
+    # The selected subgroup values are aggregated to determine the
+    # size of the target population and the hospitalization burden
+    # attributable to that population.
+    #
+    # TODO:
+    # Replace placeholder hospitalization shares with surveillance-
+    # based estimates once subgroup-specific hospitalization data
+    # become available.
+
+
+    target_population = sum(
+        model_methods.SUBGROUPS[group]["population"]
+        for group in target_groups
+    )
+    target_hospitalization_share = sum(
+       model_methods.SUBGROUPS[group]["hospitalization_share"]
+        for group in target_groups
+    )
+    hospitalization_risk_target_population = (
+        total_hospitalizations
+        * target_hospitalization_share
+        / target_population
+    )
+
     # Derive treatment and donor productivity metrics
     doses_per_donation = donation_volume/dose_volume
     doses_per_donor = donations_per_donor * doses_per_donation
@@ -45,14 +102,17 @@ def run_model(
 
     n_days = len(H)
 
-    # Generate the prophylaxis adoption trajectory
+    # Generate the prophylaxis adoption trajectory - fraction of the high-risk population enrolled in the prophylaxis program
     adoption = model_methods.calculate_adoption(
         n_days,
         A_max,
         t_start,
         T_rollout,
         debug
-        )   
+        )  
+    new_program_enrollees = np.diff(
+        np.concatenate(([0], adoption))
+    )
 
     # Simulate donor recruitment and CCP collection
     daily_batches, daily_potential_donations, donor_statistics = model_methods.calculate_daily_batches_agent(
@@ -82,54 +142,37 @@ def run_model(
             for batch in daily_batches[day]
         )
 
-    # Split infections into high-risk and general-population groups
-    high_risk_population, general_population = model_methods.calculate_populations(
-        H,
-        I,
-        delay_inf_to_hosp,
-        debug
-    )
 
     # Storage arrays for model outputs
-    stock = np.zeros_like(H, dtype=float)
+    remaining_inventory = np.zeros_like(H, dtype=float)
     active_patients = np.zeros_like(H, dtype=float) # high risk and general
-    high_risk_patients_series = np.zeros_like(H, dtype=float)
-    high_risk_demand_series = np.zeros_like(H, dtype=float)
-    general_demand_series = np.zeros_like(H, dtype=float) 
-    reserved_doses_series = np.zeros_like(H, dtype=float)
+    treatment_starts_today_series = np.zeros_like(H, dtype=float)
+    daily_enrollment_series = np.zeros_like(H, dtype=float)
+    allocated_doses_series = np.zeros_like(H, dtype=float)
     discarded_doses = np.zeros_like(H, dtype=float)
-    reserved_doses_series_high_risk = np.zeros_like(H, dtype=float)
-    reserved_doses_series_general = np.zeros_like(H, dtype=float)
-    high_risk_treatment_efficacy_series = np.zeros_like(H, dtype=float)
-    general_treatment_efficacy_series = np.zeros_like(H, dtype=float)
-    effective_coverage = np.zeros_like(H, dtype=float)
-    stock_efficacy_series = np.zeros_like(H, dtype=float)
-    general_patients_series = np.zeros_like(H, dtype=float)
-    high_risk_stock_series = np.zeros_like(H)
-    general_stock_series = np.zeros_like(H)
+    delivered_ccp_efficacy_series = np.zeros_like(H, dtype=float)
+    remaining_inventory_efficacy = np.zeros_like(H, dtype=float)
+    available_inventory_series = np.zeros_like(H)
+    waiting_high_risk_series = np.zeros_like(H, dtype=float)
+
+    H_prevented_raw = np.zeros_like(H, dtype=float)
     # Track inventory composition by donor variant and eligibility class
     variant_series = {
-        "wuhan_high_risk": np.zeros_like(H, dtype=float),
-        "wuhan_general": np.zeros_like(H, dtype=float),
-        "alpha_high_risk": np.zeros_like(H, dtype=float),
-        "alpha_general": np.zeros_like(H, dtype=float),
-        "delta_high_risk": np.zeros_like(H, dtype=float),
-        "delta_general": np.zeros_like(H, dtype=float),
-        "omicron_high_risk": np.zeros_like(H, dtype=float),
-        "omicron_general": np.zeros_like(H, dtype=float)
+        "wuhan": np.zeros_like(H, dtype=float),
+        "alpha": np.zeros_like(H, dtype=float),
+        "delta": np.zeros_like(H, dtype=float),
+        "omicron": np.zeros_like(H, dtype=float),
     }
 
-    C = np.zeros_like(H, dtype=float)
-    C_supply = np.zeros_like(H, dtype=float)
+    waiting_list_coverage = np.zeros_like(H, dtype=float)
 
     supply_limited = np.zeros_like(H, dtype=int)
 
 
     inventory = []
-    high_risk_ages = []
-    general_ages = []
-    hr_stock_request_rates = []
+    delivered_ccp_batches = []
     no_stock_days = 0
+    waiting_high_risk = 0
     for i in range(n_days): # Simulate collection, allocation, and inventory dynamics day by day
         
         # Add newly collected CCP units to inventory
@@ -143,95 +186,62 @@ def run_model(
 
         # Reclassify inventory based on projected activity against
         # the currently circulating variant and remove expired stock
-        inventory, expired_today = model_methods.classify_inventory(
+        inventory, expired_today = model_methods.classify_inventory_high_risk(
             inventory,
             variant_today,
-            high_risk_use_threshold,
             minimum_usable_activity,
             max_storage_age
         )
         discarded_doses[i] = expired_today
         
-        # adoption determines the fraction of these eligible patients that seek treatment
-        high_risk_requested = (
-            adoption[i]
-            * high_risk_population[i]
+        # Adoption determines the fraction of the selected target
+        # population that enrolls in the prophylaxis programme.
+        new_enrollment = (
+            new_program_enrollees[i]
+            * target_population
         )
 
-        general_requested = (
-            adoption[i]
-            * general_population[i]
-        )
+        waiting_high_risk += new_enrollment
 
-        high_risk_stock, general_stock = (
-                model_methods.summarize_inventory(inventory)
+        available_inventory = (
+                model_methods.summarize_inventory_high_risk(inventory)
             )
 
-        if high_risk_stock == 0:
+        if available_inventory == 0:
             no_stock_days += 1
-            hr_stock_request_rate = 1 # Ratio of today's high-risk demand to available high-risk inventory
-            # Used to determine whether inventory can be released to the general population
-        else:
-            hr_stock_request_rate = (
-                high_risk_requested
-                * doses_per_treatment
-                / high_risk_stock
-            )
-        hr_stock_request_rates.append(hr_stock_request_rate)
 
-        # Record inventory composition for reporting and visualization
-        variant_counts = model_methods.variant_accounting(inventory)
-        for name, value in variant_counts.items():
-            variant_series[name][i] = value
-
-        # Allocate CCP to high-risk patients first using match-first FIFO inventory matching
-        # High-risk patients can use all high-risk stock that we have available
+        # Allocate CCP to enrolled individuals from the selected
+        # target population using activity-prioritized FIFO matching.
+        #
+        # All eligible inventory can be used to initiate treatment.
         (   inventory,
-            high_risk_patients, # actual patients that started (can be less than capacity)
-            max_high_risk_patients, # capacity implied by inventory
-            high_risk_allocated,
-            high_risk_activity,
+            treatment_starts_today, # actual patients that started (can be less than capacity)
+            max_treatment_starts_today, # capacity implied by inventory
+            allocated_doses_today,
+            delivered_ccp_efficacy,
             doses_age_high_risk
-        ) = model_methods.match_fifo_allocate_high_risk(
+        ) = model_methods.match_fifo_allocate(
                 inventory,
-                high_risk_requested,
+                waiting_high_risk,
                 doses_per_treatment,
-                high_risk_stock,
+                available_inventory,
                 variant_today,
             )
 
-        # Allocate remaining eligible inventory to the general population (including any released high-risk stock)
-        # General patients can use all general use stock and may also use a released fraction of high-risk stock
-        (   inventory,
-            general_patients,
-            _, # not analyzing general population stock limits for now
-            general_allocated,
-            general_activity,
-            doses_age_general
-        ) = model_methods.match_fifo_allocate_general(
-                inventory,
-                general_requested,
-                doses_per_treatment,
-                high_risk_stock,
-                general_stock,
-                variant_today,
-                hr_stock_request_rate,
-                release_threshold,
-                release_fraction
-            )
+        waiting_high_risk -= treatment_starts_today
 
+        waiting_high_risk = max(
+            waiting_high_risk,
+            0
+        )
+        waiting_high_risk_series[i] = waiting_high_risk
         # Store characteristics of CCP units delivered today
-        high_risk_ages.append(doses_age_high_risk)
-        general_ages.append(doses_age_general)
-
-        high_risk_demand_series[i] = high_risk_requested
-        general_demand_series[i] = general_requested
-        general_patients_series[i] = general_patients
-        high_risk_patients_series[i] = high_risk_patients
-        high_risk_treatment_efficacy_series[i] = high_risk_activity
-        general_treatment_efficacy_series[i] = general_activity
-        high_risk_stock_series[i] = high_risk_stock
-        general_stock_series[i] = general_stock
+        delivered_ccp_batches.append(doses_age_high_risk)
+        
+        daily_enrollment_series[i] = new_enrollment
+        treatment_starts_today_series[i] = treatment_starts_today
+        delivered_ccp_efficacy_series[i] = delivered_ccp_efficacy
+        available_inventory_series[i] = available_inventory
 
         # Remove fully depleted inventory batches
         inventory = model_methods.remove_empty_batches(inventory)
@@ -240,72 +250,154 @@ def run_model(
         # Inventory is reserved upfront, but patients remain active for the entire treatment duration (what I call treatment course)
         active_patients[i] = (
             np.sum(
-                high_risk_patients_series[
-                    max(0, i - treatment_duration + 1): i + 1
-                ]
-            )
-            +
-            np.sum(
-                general_patients_series[
+                treatment_starts_today_series[
                     max(0, i - treatment_duration + 1): i + 1
                 ]
             )
         )
 
+        # Record inventory composition for reporting and visualization
+        variant_counts = model_methods.variant_accounting_high_risk(inventory)
+
+        for name, value in variant_counts.items():
+            variant_series[name][i] = value
+
         # Calculate total inventory and mean projected efficacy
-        stock[i], stock_efficacy_series[i] = (
+        remaining_inventory[i], remaining_inventory_efficacy[i] = (
             model_methods.calculate_stock_metrics(
                 inventory
             )
         )
 
-        # Calculate treatment coverage and activity-adjusted coverage
-        C[i], effective_coverage[i] = (
-            model_methods.calculate_hospitalization_reduction(
-                high_risk_patients,
-                high_risk_population[i],
-                high_risk_activity
-            )
+        # Expected hospitalizations averted among individuals
+        # initiating prophylaxis today.
+        # Assumption:
+        # Each treated individual faces a baseline probability of hospitalization
+        # (hospitalization_risk_target_population). CCP reduces that probability
+        # according to the projected activity of the administered plasma
+        # against the circulating variant.
+        #
+        # hospitalization_risk_target_population:
+        # baseline probability of hospitalization in the
+        # target high-risk population over the modeled period.
+        #
+        # delivered_ccp_efficacy:
+        # effectiveness of the CCP administered today against
+        # the currently circulating variant.        
+        #
+        # Result:
+        # Expected prevented hospitalizations today =
+        # treated individuals × baseline hospitalization risk × CCP activity.
+        H_prevented_raw[i] = (
+            treatment_starts_today
+            * hospitalization_risk_target_population
+            * delivered_ccp_efficacy
         )
 
-        # Supply coverage: fraction of the requested high-risk treatments that was fulfilled
-        C_supply[i] = model_methods.calculate_supply_coverage(
-            high_risk_patients,
-            high_risk_requested)
+        # Fraction of waiting-list demand that could be initiated on
+        # treatment today.
+        waiting_list_coverage[i] = model_methods.calculate_supply_coverage(
+            treatment_starts_today,
+            max(waiting_high_risk, 1)
+        )
         
         
         # Flag days when available inventory cannot satisfy demand
-        if max_high_risk_patients < high_risk_requested: # more requests than availability
+        if max_treatment_starts_today < waiting_high_risk: # more requests than availability
             supply_limited[i] = 1
 
 
         # Record doses reserved for treatment courses initiated today 
-        reserved_doses_series[i] = (
-                high_risk_allocated
-                + general_allocated
+        allocated_doses_series[i] = (
+                allocated_doses_today
             )
-        reserved_doses_series_high_risk[i] = high_risk_allocated
-        reserved_doses_series_general[i] = general_allocated
+
+    cumulative_high_risk_treated = np.sum(
+            treatment_starts_today_series
+        )
+
+    high_risk_population_reached = (
+            cumulative_high_risk_treated
+            / target_population
+        )
+
+    total_enrollment = np.sum(
+            daily_enrollment_series
+        )
+
+    enrollment_coverage = (
+            cumulative_high_risk_treated
+            / total_enrollment
+            if total_enrollment > 0
+            else 0
+        )
+
+    remaining_waiting_high_risk = waiting_high_risk
+    peak_waiting_high_risk = np.max(waiting_high_risk_series)
+
+    # Estimate hospitalizations under the CCP prophylaxis strategy.
+    #
+    # Hospitalizations prevented are shifted forward to account
+    # for the delay between treatment initiation and the hospitalization
+    # event that would otherwise have occurred.
+    #
+    # Observed hospitalizations are then reduced by the estimated
+    # number of hospitalizations prevented through prophylaxis.
 
     # Shift coverage forward (to account for the delay between infection and potential hospitalization)
-    C_effective = np.roll(
-        effective_coverage,
+    H_prevented_shifted = np.roll(
+        H_prevented_raw,
         delay_inf_to_hosp
     )
-    C_effective[:delay_inf_to_hosp] = 0
+
+    H_prevented_shifted[:delay_inf_to_hosp] = 0
 
 
-    # APPLY MODEL (prophylaxis impact on hospitalization incidence)
-    # Assumption: The fraction of hospitalizations is reduced proportionally to the fraction of treated high‑risk infections
+    # APPLY MODEL (prophylaxis impact on hospitalization incidence) 
+    # Assumption: The fraction of hospitalizations is reduced proportionally to the fraction of treated high‑risk people
     # the model no longer needs the separate efficacy term in the final equation because efficacy is already embedded in coverage
-    # A patient treated with 70%-effective plasma contributes more than one treated with 20%-effective plasma.
-    H_ccp = H * (
-        1 - C_effective
+    # A person treated with 70%-effective plasma contributes more than one treated with 20%-effective plasma.
+    H_ccp = np.maximum(
+        H - H_prevented_shifted,
+        0
     )
 
     # Prevented hospitalizations
     H_prevented = H - H_ccp
-    H_reduction_pct = (H - H_ccp) / np.maximum(H, 1) * 100
+    total_hospitalizations_prevented = np.sum(H_prevented)
+    H_reduction_pct = np.divide(
+        100 * H_prevented,
+        H,
+        out=np.zeros_like(H, dtype=float),
+        where=H > 0
+    ) # On day i, what percentage of observed hospitalizations were prevented?
+    overall_hospitalization_reduction_pct = (
+        100
+        * total_hospitalizations_prevented
+        / max(np.sum(H), 1)
+    ) # Across the entire simulation period, what percentage of hospitalizations were prevented?
+
+    estimated_high_risk_hospitalizations = (
+        total_hospitalizations
+        * high_risk_share_hospitalizations
+    )
+
+    high_risk_hospitalization_reduction_pct = (
+        100
+        * total_hospitalizations_prevented
+        / max(estimated_high_risk_hospitalizations, 1)
+    )
+
+    unmet_population_pct = (
+        100
+        * remaining_waiting_high_risk
+        / target_population
+    )
+
+    inventory_utilization = (
+            np.sum(allocated_doses_series)
+            / max(np.sum(daily_doses), 1)
+        )
 
     # Doses remaining at the end of the simulation
     remaining_doses = sum(
@@ -314,162 +406,79 @@ def run_model(
     )
 
     return {
-        # Epidemiological trajectories
-        "H_ccp": H_ccp,
-        "H_prevented": H_prevented,
-        "H_reduction_pct": H_reduction_pct,
+        # Epidemiological outcomes
+        "total_hospitalizations": total_hospitalizations, # Observed hospitalizations in the absence of CCP prophylaxis.
+        "H_ccp": H_ccp, # Daily hospitalizations after accounting for CCP prophylaxis.
+        "H_prevented": H_prevented, # Daily hospitalizations prevented by CCP prophylaxis.
+        "H_reduction_pct": H_reduction_pct,  # Daily percentage reduction in hospitalizations relative to the observed epidemic.
+        "overall_hospitalization_reduction_pct": overall_hospitalization_reduction_pct, # Percentage reduction in total hospitalizations over the entire simulation period.
+        "total_hospitalizations_prevented": total_hospitalizations_prevented, # Total number of hospitalizations prevented during the simulation.
+
+        # Target-population outcomes
+        "cumulative_high_risk_treated": cumulative_high_risk_treated, # Total number of high-risk individuals who initiated prophylaxis.
+        "high_risk_population_reached": high_risk_population_reached, # Fraction of the Belgian high-risk population that received prophylaxis.
+        "enrollment_coverage": enrollment_coverage, # Proportion of all enrolled high-risk individuals who initiated prophylaxis during the simulation.
+        "waiting_high_risk": waiting_high_risk_series, # Number of enrolled high-risk individuals waiting to start prophylaxis on each day.
+        "remaining_waiting_high_risk": remaining_waiting_high_risk, # Number of enrolled individuals still waiting for treatment at the end of the simulation.
+        "peak_waiting_high_risk": peak_waiting_high_risk, # Largest treatment backlog observed during the simulation.    
+        "unmet_population_pct": unmet_population_pct, # Percentage of the high-risk population not reached by the end of the simulation.
+
+        # Target-population hospitalization assumptions
+        "hospitalization_risk_target_population": hospitalization_risk_target_population, # Approximate hospitalization risk assigned to an individual in the selected target population.
+        "high_risk_share_hospitalizations": high_risk_share_hospitalizations, # Assumed proportion of observed hospitalizations attributable to the selected target population.
+        "high_risk_hospitalization_reduction_pct": high_risk_hospitalization_reduction_pct, # Percentage of high-risk hospitalizations prevented by prophylaxis.
+        "estimated_high_risk_hospitalizations": estimated_high_risk_hospitalizations, # Estimated hospitalizations occurring within the selected target population.
 
         # Donations
-        "daily_potential_donations": daily_potential_donations, 
-        "daily_donations": daily_donations,
-        "participating_donors": donor_statistics["unique_participating_donors"],
-        "average_donations_per_participating_donor": donor_statistics["average_donations_per_participating_donor"],
+        "daily_potential_donations": daily_potential_donations, # Potential donations available each day before collection constraints.
+        "daily_donations": daily_donations, # Actual donations collected each day.
+        "participating_donors": donor_statistics["unique_participating_donors"], # Number of unique donors contributing CCP.
+        "average_donations_per_participating_donor": donor_statistics["average_donations_per_participating_donor"], # Mean number of donations made by each participating donor.
 
         # Demand/adoption
-        "adoption": adoption,
-        "high_risk_population": high_risk_population,
-        "general_population": general_population,
-        "high_risk_demand": high_risk_demand_series,
-        "general_demand": general_demand_series,
+        "high_risk_population": target_population, # Target population eligible for prophylaxis
+        "adoption": adoption, # Cumulative program uptake trajectory among the high-risk population.
+        "daily_enrollment": daily_enrollment_series, # New high-risk individuals entering the prophylaxis program each day.
+        "total_enrollment": total_enrollment, # Total number of individuals seeking enrollment during the simulation. to say: The program enrolled X individuals, corresponding to Y% of the high-risk population. 
 
         # Treatment delivery
-        "high_risk_patients": high_risk_patients_series,
-        "general_patients": general_patients_series,
-        "active_patients": active_patients,
-        "high_risk_activity_stock_delivered": [[item["deploy_activity"] for item in day] for day in high_risk_ages],
-        "high_risk_age_stock_delivered": [[item["age"] for item in day] for day in high_risk_ages],
-        "high_risk_patient_variant_stock_delivered": [[item["patient_variant"] for item in day] for day in high_risk_ages],
-        "high_risk_donor_variant_stock_delivered": [[item["donor_variant"] for item in day] for day in high_risk_ages],
-        "general_activity_stock_delivered": [[item["deploy_activity"] for item in day] for day in general_ages],
-        "general_age_stock_delivered": [[item["age"] for item in day] for day in general_ages],
-        "general_patient_variant_stock_delivered": [[item["patient_variant"] for item in day] for day in general_ages],
-        "general_donor_variant_stock_delivered": [[item["donor_variant"] for item in day] for day in general_ages],
+        "daily_treatment_starts": treatment_starts_today_series, # Number of individuals starting prophylaxis each day.
+        "active_patients": active_patients, # Number of individuals receiving prophylaxis on a given day.
+        "delivered_ccp_activity": [[item["deploy_activity"] for item in day] for day in delivered_ccp_batches], # Activity of CCP units delivered to treated individuals.
+        "delivered_ccp_age": [[item["age"] for item in day] for day in delivered_ccp_batches], # Storage age of CCP units delivered to treated individuals.
+        "delivered_ccp_patient_variant": [[item["patient_variant"] for item in day] for day in delivered_ccp_batches], # Circulating variant faced by treated individuals.
+        "delivered_ccp_donor_variant": [[item["donor_variant"] for item in day] for day in delivered_ccp_batches], # Donor variant from which administered CCP was derived.
+        "delivered_ccp_batches": delivered_ccp_batches, # Doses delivered
 
         # Coverage
-        "coverage": C,
-        "coverage_effective": C_effective,
-        "supply_limit": C_supply,
+        "waiting_list_coverage": waiting_list_coverage, # Fraction of the waiting list that could be initiated on treatment each day.
 
         # Inventory
-        "stock": stock,
-        "daily_production": daily_doses,
-        "daily_reserved_doses": reserved_doses_series,
-        "daily_reserved_doses_high_risk": reserved_doses_series_high_risk,
-        "daily_reserved_doses_general": reserved_doses_series_general,
-        "discarded_doses": discarded_doses,
-        "remaining_doses": remaining_doses,
-        "high_risk_stock": high_risk_stock_series,
-        "general_stock": general_stock_series,
-        **variant_series,
+        "remaining_inventory": remaining_inventory, # CCP inventory remaining at the end of each day after treatment allocation.
+        "daily_production": daily_doses, # CCP doses added to inventory each day.
+        "daily_allocated_doses": allocated_doses_series, # Doses committed to treatment courses initiated each day.
+        "discarded_doses": discarded_doses, # Doses discarded because of expiry or ineligibility.
+        "remaining_doses": remaining_doses,  # Residual inventory at the end of the simulation.
+        "available_inventory": available_inventory_series,  # CCP inventory available for allocation before treatment starts each day.
+        "no_stock_days": no_stock_days,  # Number of days with no eligible CCP inventory available.
+        "inventory_utilization": inventory_utilization, # to say: Only n% of available CCP doses were ultimately utilized.
+        **variant_series, # Inventory composition by donor variant over time.
 
 
-        # Activity
-        "high_risk_treatment_efficacy": high_risk_treatment_efficacy_series,
-        "general_treatment_efficacy": general_treatment_efficacy_series,
-        "mean_stock_efficacy": stock_efficacy_series,
+        # Product effectiveness
+        "delivered_ccp_efficacy": delivered_ccp_efficacy_series,  # Mean projected efficacy of CCP delivered each day.
 
         # Capacity diagnostics
-        "supply_limited": supply_limited,
+        "supply_limited": supply_limited,  # Indicator of days when the waiting list exceeded available treatment capacity.
 
-        # Constants needed later
-        "donations_per_donor": donations_per_donor,
-        "doses_per_treatment": doses_per_treatment,
-        "treatments_per_donor": treatments_per_donor
-    }
-
-def summarize_results(results):
-    """
-    Calculate summary metrics from a model simulation.
-    """
-    # Aggregate model outputs into summary statistics for reporting
-    return {
-        "total_donations": np.sum(
-            results["daily_donations"]
-        ),
-
-        "total_donors": np.sum(
-            results["participating_donors"]
-        ),
-
-        "total_produced": np.sum(
-            results["daily_production"]
-        ),
-
-        "total_delivered": np.sum(
-            results["daily_reserved_doses"]
-        ),
-
-        "total_delivered_high_risk": np.sum(
-            results["daily_reserved_doses_high_risk"]
-        ),
-
-        "total_delivered_general": np.sum(
-            results["daily_reserved_doses_general"]
-        ),
-
-        "total_discarded": np.sum(
-            results["discarded_doses"]
-        ),
-
-        "average_stock": np.mean(
-            results["stock"]
-        ),
-
-        "maximum_stock": np.max(
-            results["stock"]
-        ),
-
-        "maximum_high_risk_stock": np.max(
-            results["high_risk_stock"]
-        ),
-
-        "maximum_general_stock": np.max(
-            results["general_stock"]
-        ),
-
-        "stockout_days": np.sum(
-            results["stock"] <= 0
-        ),
-
-        "average_coverage": np.mean(
-            results["coverage"]
-        ),
-
-        "average_effective_coverage": np.mean(
-            results["coverage_effective"]
-        ),
-
-        "peak_coverage": np.max(
-            results["coverage"]
-        ),
-
-        "peak_treatment_starts": np.max(
-            results["high_risk_patients"]
-        ),
-
-        "peak_general_users": np.max(
-            results["general_patients"]
-        ),
-
-        "peak_daily_production": np.max(
-            results["daily_production"]
-        ),
-
-        "fraction_supply_limited": np.mean(
-            results["supply_limited"]
-        ),
-
-        "peak_high_risk_demand": np.max(
-            results["high_risk_demand"]
-        ),
-
-        "max_reduction_pct": np.max(
-            results["H_reduction_pct"]
-        )
+        # Derived constants
+        "donations_per_donor": donations_per_donor,  # Maximum collections permitted per donor.
+        "doses_per_treatment": doses_per_treatment,  # CCP doses required for one complete prophylaxis course.
+        "treatments_per_donor": treatments_per_donor  # Number of complete treatment courses generated by one donor.
     }
 
 
-if __name__ == "__main__":     
+if __name__ == "__main__":
 
     # Load and align hospitalization and case data
     #region
@@ -543,10 +552,113 @@ if __name__ == "__main__":
     )
 
     # Run the model with default parameters
-    results = run_model(
+    results = run_model_high_risk(
         H=H,
         I=I,
-        variant_changes = variant_changes,
+        capacity_per_day=1000,
+        potential_donor_rate=0.6,
+        variant_changes=variant_changes,
         debug=False
     )
-    
+
+    print("\n=== HIGH-RISK CCP MODEL SUMMARY ===")
+
+    print(
+        f"Baseline hospitalization risk: "
+        f"{results['hospitalization_risk_target_population']:.2%}"
+    )
+
+    print(
+        f"Estimated high-risk hospitalizations: "
+        f"{results['estimated_high_risk_hospitalizations']:,.0f}"
+    )
+
+    print(
+        f"Hospitalizations prevented: "
+        f"{results['total_hospitalizations_prevented']:,.0f}"
+    )
+
+    print(
+        f"Reduction in all hospitalizations: "
+        f"{results['overall_hospitalization_reduction_pct']:.2f}%"
+    )
+
+    print(
+        f"Reduction in high-risk hospitalizations: "
+        f"{results['high_risk_hospitalization_reduction_pct']:.2f}%"
+    )
+
+    print("\n--- Population Reach ---")
+
+    print(
+        f"High-risk population: "
+        f"{results['high_risk_population']:,.0f}"
+    )
+
+    print(
+        f"Individuals treated: "
+        f"{results['cumulative_high_risk_treated']:,.0f}"
+    )
+
+    print(
+        f"Population reached: "
+        f"{results['high_risk_population_reached']:.2%}"
+    )
+
+    print(
+        f"Remaining waiting list: "
+        f"{results['remaining_waiting_high_risk']:,.0f}"
+    )
+
+    print(
+        f"Population still untreated: "
+        f"{results['unmet_population_pct']:.2f}%"
+    )
+
+    print("\n--- Supply ---")
+
+    print(
+        f"Doses produced: "
+        f"{results['daily_production'].sum():,.0f}"
+    )
+
+    print(
+        f"Doses allocated: "
+        f"{results['daily_allocated_doses'].sum():,.0f}"
+    )
+
+    print(
+        f"Inventory utilization: "
+        f"{100 * results['inventory_utilization']:.2f}%"
+    )
+
+    print(
+        f"Supply-limited days: "
+        f"{results['supply_limited'].sum()}"
+    )
+
+    print("\n--- Treatment Quality ---")
+
+    positive = (
+        results["delivered_ccp_efficacy"][
+            results["delivered_ccp_efficacy"] > 0
+        ]
+    )
+
+    print(
+        f"Mean delivered efficacy: "
+        f"{np.mean(positive):.3f}"
+    )
+
+    hospitalizations_prevented_per_1000_treated = (
+        1000
+        * results["total_hospitalizations_prevented"]
+        / max(results["cumulative_high_risk_treated"], 1)
+    )
+
+    print(
+        f"Hospitalizations prevented per 1,000 treated individuals: "
+        f"{hospitalizations_prevented_per_1000_treated:.1f}"
+    )
+
+    print("===================================")

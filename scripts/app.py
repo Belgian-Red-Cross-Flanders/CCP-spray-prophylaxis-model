@@ -6,7 +6,8 @@ import matplotlib.dates as mdates
 from matplotlib.ticker import FuncFormatter
 from io import BytesIO
 
-from model_hospitalization import run_model, summarize_results
+from model_hospitalization import run_model_high_risk
+from model_methods import SUBGROUPS
 
 
 # HOW TO RUN: & "C:\Users\MCASTRO\AppData\Local\Python\pythoncore-3.14-64\python.exe" -m streamlit run scripts/app.py   
@@ -196,7 +197,7 @@ def format_axes(ax, months=True):
 # ------------------------------------------------------
 # Application title and top-level navigation tabs
 st.title(
-    "Intranasal CCP Prophylaxis Model"
+    "High-Risk Population CCP Prophylaxis Model"
 ) 
 tab_pandemic, tab_model, tab_sensitivity = st.tabs(
     [
@@ -329,6 +330,7 @@ with tab_pandemic:
         )
     format_axes(ax)
     st.pyplot(fig, width="stretch")
+    plt.close(fig)
     #endregion
 
 
@@ -337,6 +339,37 @@ with tab_model:
     #region
     st.sidebar.header(
         "Scenario Parameters"
+    )
+
+    st.sidebar.subheader(
+        "Target Population"
+    )
+    
+    group_labels = {
+        "sixty_five_plus": "≥65 years",
+        "comorbidities": "45-64 years with comorbidities",
+        "healthcare_workers": "Healthcare workers"
+    }
+    
+    target_groups = st.sidebar.multiselect(
+        "Population eligible for CCP prophylaxis",
+        options=list(group_labels.keys()),
+        format_func=lambda x: group_labels[x],
+        default=list(group_labels.keys()),
+        help=(
+            "Select one or more population groups. "
+            "Selecting all groups corresponds to the current "
+            "high-risk population definition."
+        )
+    )    
+
+    target_population = sum(
+        SUBGROUPS[group]["population"]
+        for group in target_groups
+    )
+
+    st.sidebar.caption(
+        f"Target population: {target_population:,.0f} individuals"
     )
 
     # Clinical and biological assumptions
@@ -351,15 +384,6 @@ with tab_model:
         max_value=1.00,
         value=0.7,
         step=0.01
-    )
-    # Activity threshold below which CCP is no longer reserved for high-risk patients
-    high_risk_use_threshold = st.sidebar.slider(
-        "Activity threshold for high-risk usage",
-        min_value=0.01,
-        max_value=1.0,
-        value=0.40,
-        step=0.01,
-        format="%0.2f"
     )
     # Minimum activity required for a unit to remain in inventory    
     minimum_usable_activity = st.sidebar.slider(
@@ -436,22 +460,6 @@ with tab_model:
         step=10
     )
 
-    # Conditions under which excess stock is released to the general population
-    release_threshold = st.sidebar.slider(
-        "Release threshold (on high-risk requested/stock rate)",
-        min_value=0.0,
-        max_value=1.0,
-        value=0.05,
-        step=0.05
-    )
-    release_fraction = st.sidebar.slider(
-        "Release fraction (release to general if under release_threshold)",
-        min_value=0.0,
-        max_value=1.0,
-        value=0.05,
-        step=0.05
-    )
-
     # Adoption and rollout assumptions
     st.sidebar.subheader(
         "Adoption/implementation"
@@ -473,14 +481,13 @@ with tab_model:
     #region
     ## PARAMETERS USED FOR THIS RUN - Store parameter values for export and reproducibility
     params_df = pd.DataFrame([{
+        "Target groups": ", ".join(target_groups),
+        "Target population": target_population,
         "Initial CCP activity": initial_ccp_activity,
-        "High-risk usage activity threshold": high_risk_use_threshold,
         "Minimum usable activity": minimum_usable_activity,
         "Max storage age": max_storage_age,
         "Maximum adoption": A_max,
         "Maximum donations/day": capacity_per_day,
-        "Release threshold": release_threshold,
-        "Release fraction": release_fraction,
         "Treatment duration": treatment_duration,
         "Potential donor rate": potential_donor_rate,
         "Over-titre donor rate": over_titre_donor_rate,
@@ -496,18 +503,16 @@ with tab_model:
         "Donation window end": window_end
     }])
 
-    results = run_model(
+    results = run_model_high_risk(
         H,
         I,
         variant_changes,
+        target_groups = target_groups,
         initial_ccp_activity = initial_ccp_activity,
-        high_risk_use_threshold = high_risk_use_threshold,
         minimum_usable_activity = minimum_usable_activity,
         max_storage_age = max_storage_age,
         A_max=A_max,
         capacity_per_day=capacity_per_day,
-        release_threshold=release_threshold,
-        release_fraction=release_fraction,
         treatment_duration=treatment_duration,
         potential_donor_rate=potential_donor_rate,
         over_titre_donor_rate=over_titre_donor_rate,
@@ -524,8 +529,6 @@ with tab_model:
         debug=False
     )
 
-    # Calculate aggregate outcome measures
-    summary = summarize_results(results)
     #endregion
 
     ## GLOSSARY
@@ -533,7 +536,32 @@ with tab_model:
     with st.expander("Parameter glossary", expanded=False):
 
         st.markdown("""
-                    
+
+    ## Target population
+
+    Population eligible for CCP prophylaxis in the selected scenario.
+
+    The model currently supports:
+
+    - ≥65 years
+    - Adults aged 45-64 with comorbidities
+    - Healthcare workers
+
+    One or more groups may be selected simultaneously.
+
+    When all groups are selected, the target population corresponds to the original Belgian high-risk population used during COVID-19 vaccination prioritization.
+
+    
+    ### Target-population hospitalization share (in-script definition)
+
+    Assumed proportion of all observed COVID-19 hospitalizations attributable to the selected target population.
+
+    This parameter is currently based on placeholder values assigned to each subgroup.
+
+    TODO: Future versions will replace these assumptions with subgroup-specific hospitalization estimates derived from surveillance data (Sciensano) or literature.
+
+    ---
+
     ## Clinical / Biological Parameters
 
     ### Initial CCP activity
@@ -545,31 +573,34 @@ with tab_model:
 
     ---
 
-    ### Infection-to-hospitalization delay - 7 days for Belgium data, 11 days for simulated data (fixed)
+    ### Infection-to-hospitalization delay 
+    #### 7 days for Belgium data, 11 days for simulated data (fixed)
     Average delay between infection and potential hospitalization. 
     
     Coverage is shifted forward by this number of days when estimating effects on hospital admissions.
     
     This was estimated by cross-correlation between the infections and hospitalizations.
 
-    ---
-
-    ### Activity threshold for high-risk usage
-    Minimum activity, given the patient's current variant, required for CCP to be allocated to the high-risk population.
-    
-    Projected activity is determined by applying the variant-specific cross-neutralization coefficient between the donor infection variant and the dominant circulating variant expected at treatment completion.
-
-    - 0.40 = plasma projected to retain at least 40% activity at the last day of treatment is reserved for high-risk individuals.
-
-    
-    ---    
+    ---  
 
     ### CCP expiry activity
-    Minimum projected activity required for a CCP unit to remain eligible for allocation.
 
-    Units with projected activity below this threshold are removed from inventory.
+    Minimum projected activity required for a CCP unit to remain eligible for treatment allocation.
+
+    Projected activity depends on:
+    - the donor infection variant,
+    - the currently circulating variant,
+    - the variant cross-neutralization matrix.
+
+    Units falling below this threshold are removed from inventory and can no longer be allocated to patients.
+
+    Example:
+    - 0.05 = plasma projected to retain less than 5% activity against the currently circulating variant is discarded.
+
+    ---
 
     ### Maximum storage age
+
     Maximum time (days) that a CCP unit can remain in inventory.
 
     Units exceeding this age are discarded regardless of their projected activity.
@@ -693,58 +724,31 @@ with tab_model:
                     
     ---
 
-    ### Release threshold
-    Minimum high-risk stock request rate below whcich a fraction of the high-risk inventory becomes available for allocation to the general population.
+    ### Inventory status
 
-    The high-risk stock rate is calculated as:
+    Throughout the simulation, CCP inventory can be described in three ways:
 
-    High-risk doses requested today/
-    Current high-risk inventory
-    
+    **Available inventory**
+    - CCP available for allocation before treatment starts on a given day.
 
-    A low value indicates that the current high-risk inventory substantially exceeds today's expected high-risk demand.
-    Example:
-    - 0.05 = release is activated when today's high-risk demand represents less than 5% of the available high-risk stock.
+    **Remaining inventory**
+    - CCP remaining in storage after daily treatment allocation.
 
-    ---
-    
-    ### Release fraction
-    Fraction of the current high-risk inventory that may be allocated (today) to the general population when the release threshold condition is met.
+    **Discarded inventory**
+    - CCP removed because it exceeded the maximum storage age or fell below the CCP expiry activity threshold.
 
-    This parameter does not affect stock already classified as general-use stock.
-
-    Example:
-    - 0.05 = up to 5% of the high-risk inventory becomes available for general-population allocation when high-risk demand is sufficiently low (below release threshold).
-
-    ---
-
-    ### Inventory classes
-    Stored CCP units are classified according to projected activity under the currently dominant variant:
-
-    High-risk stock
-    - Activity above the high-risk usage threshold.
-
-    General-use stock
-    - Activity below the high-risk threshold but above the expiry threshold.
-
-    Expired stock
-    - Activity below the expiry threshold or beyond the maximum storage age.
-
-    ---
-
-    ### Release policy
-
-    When high-risk inventory substantially exceeds expected high-risk demand, a fraction of the reserved inventory can be made available for allocation to the general population.
-
-    Release behavior is governed by the release threshold and release fraction parameters.
+    Comparing available and remaining inventory provides insight into stock turnover and whether supply exceeds treatment demand.
 
     ---
 
     ## Adoption / Implementation Parameters
 
     ### Maximum adoption
-    Maximum fraction of eligible individuals who seek prophylaxis once implementation is complete.
-    - 1.00 = full adoption
+    Maximum fraction of the selected target population that seeks prophylaxis once implementation is complete.
+
+    Examples:
+    - 1.00 = all eligible individuals eventually enroll.
+    - 0.50 = only half of the target population ultimately enrolls.
 
     Adoption creates treatment demand.
                     
@@ -764,20 +768,33 @@ with tab_model:
 
     # Key Model Outputs
 
-    ### Coverage
-    Fraction of the high-risk population that receives treatment.
+    ### Population reached
 
-    Coverage reflects treatment allocation and does not account for differences in CCP activity.
+    Fraction of the selected target population that initiated prophylaxis during the simulation.
+
+    The target population depends on the selected subgroup(s):
+    - ≥65 years
+    - Adults aged 45-64 with comorbidities
+    - Healthcare workers
+    - Any combination of these groups
+
+    Population reached is calculated as:
+
+    Individuals initiating prophylaxis
+    /
+    Target population size
+
+    This metric reflects programme reach rather than biological effectiveness.
 
     ---
 
-    ### Effective coverage
-    Activity-adjusted treatment coverage.
+    ### Patients on prophylaxis
 
-    Patients treated with higher-activity plasma contribute more to effective coverage than patients treated with lower-activity plasma.
-    Effective coverage equals treatment coverage multiplied by the average projected activity of the CCP delivered.
+    Number of individuals actively receiving prophylaxis on a given day.
 
-    Effective coverage is used to estimate the reduction in hospitalization burden.
+    A patient remains active for the entire treatment duration.
+
+    This differs from treatment starts, which count only individuals initiating prophylaxis on a specific day.
 
     ---
 
@@ -785,22 +802,64 @@ with tab_model:
 
     Estimated reduction in hospital admissions attributable to CCP prophylaxis.
 
-    This outcome is calculated from effective coverage and the infection-to-hospitalization delay.
+    For each individual initiating prophylaxis, the model estimates:
+
+    Expected prevented hospitalizations =
+    treated individuals ×
+    hospitalization risk of the selected target population ×
+    delivered CCP efficacy
+
+    The resulting prevention effect is shifted forward by the infection-to-hospitalization delay before being applied to the observed hospitalization series.
 
     ---
 
-    ### High-risk stock
-    Inventory projected to retain sufficient activity for high-risk treatment.
+    ### Available inventory
+
+    CCP inventory available for allocation before treatment starts on a given day.
+
+    This represents the maximum number of treatment courses that could potentially be initiated.
 
     ---
 
-    ### General-use stock
-    Inventory no longer suitable for high-risk treatment but still usable for the general population.
+    ### Remaining inventory
+
+    CCP inventory remaining after treatment allocation has occurred.
+
+    The difference between available inventory and remaining inventory reflects daily inventory turnover.
+
+    High remaining inventory indicates stock accumulation.
+
+    Low remaining inventory indicates that most collected plasma is immediately deployed.
 
     ---
 
-    ### Stock activity
-    Average activity of plasma currently stored in inventory.
+    ### Remaining inventory activity
+
+    Average projected activity of CCP remaining in storage after daily treatment allocation.
+
+    This metric reflects the quality of stored inventory rather than the quality of CCP delivered to patients.
+
+    ---
+
+    ### Delivered CCP efficacy
+
+    Average projected activity of CCP delivered to patients on a given day, after accounting for variant cross-neutralization.
+
+    Delivered efficacy directly determines the expected reduction in hospitalization risk among treated individuals.
+
+    ---
+
+    ### Enrollment coverage
+
+    Fraction of enrolled individuals who successfully initiated prophylaxis.
+
+    Enrollment coverage is calculated as:
+
+    Individuals initiating prophylaxis
+    /
+    Total enrolled individuals
+
+    Low enrollment coverage indicates that treatment demand exceeded available CCP supply.
 
                         
     """)
@@ -813,30 +872,42 @@ with tab_model:
 
     col1, col2 = st.columns(2)
 
-    with col1: # Total hospitalizations prevented over the simulation period
+    with col1:
         st.metric(
-            "Prevented hospitalizations",
-            f"{np.sum(results['H_prevented']):,.0f}/{np.sum(H):,.0f}"
+            "Hospitalizations prevented",
+            f"{results['total_hospitalizations_prevented']:,.0f}"
+        )
+        st.caption(
+            f"{results['overall_hospitalization_reduction_pct']:.1f}% of all hospitalizations"
         )
 
-    with col2: # Mean coverage of the high-risk population
+    with col2:
         st.metric(
-            "Average high-risk people reached",
-            f"{100*summary['average_coverage']:.1f}%"
+            "High-risk population reached",
+            f"{100 * results['high_risk_population_reached']:.1f}%"
+        )
+        st.caption(
+            f"{results['cumulative_high_risk_treated']:,.0f} individuals"
         )
 
     col3, col4 = st.columns(2)
 
-    with col3: # Hospitalizations prevented as a percentage of all hospitalizations
+    with col3:
         st.metric(
-            "Average hospitalizations prevented",
-            f"{100*np.sum(results['H_prevented'])/np.sum(H):.1f}%"
+            "Estimated high-risk hospitalizations",
+            f"{results['estimated_high_risk_hospitalizations']:,.0f}"
+        )
+        st.caption(
+            f"{results['high_risk_hospitalization_reduction_pct']:.1f}% prevented"
         )
 
-    with col4: # Fraction of produced CCP that was ultimately discarded
+    with col4:
         st.metric(
-            "Discard rate",
-            f"{100*summary['total_discarded']/summary['total_produced']:.1f}%"
+            "Waiting list at end",
+            f"{results['remaining_waiting_high_risk']:,.0f}"
+        )
+        st.caption(
+            f"{results['unmet_population_pct']:.1f}% unmet demand"
         )
     #endregion
 
@@ -845,34 +916,48 @@ with tab_model:
     fig, ax = plt.subplots(figsize=(6, 3))
     # Hospitalizations over time with and without CCP prophylaxis
     show_infections = st.toggle(
-    "Show infections",
-    value=False)
+        "Show infections",
+        value=False)
     # Hide periods before prophylaxis is deployed
-    H_ccp_plot = np.where(
-        results["coverage"] > 0,
-        results["H_ccp"],
-        np.nan
+    first_treatment = np.argmax(
+        results["daily_treatment_starts"] > 0
     )
 
+    H_ccp_plot = results["H_ccp"].copy()
+    H_ccp_plot[:first_treatment] = np.nan
+
+
     # Baseline and CCP-adjusted hospitalizations
+    ax.set_title(
+        f"{results['total_hospitalizations_prevented']:,.0f} hospitalizations prevented "
+        f"({results['overall_hospitalization_reduction_pct']:.1f}% reduction)"
+    )
     ax.plot(
         dates,
         H,
-        label="Hospitalizations",
+        label="Observed hospitalizations",
         color="black",
         linewidth=0.5
     )
     ax.plot(
         dates,
         H_ccp_plot,
-        label="With CCP",
+        label="Hospitalizations with CCP prophylaxis",
         color="blue",
-        linewidth=0.5
+        linewidth=0.5,
+        alpha=0.7
     )
     ax.set_ylabel(
         "Hospital admissions/day"
     )
-
+    ax.fill_between(
+        dates,
+        results["H_ccp"],
+        H,
+        color="green",
+        alpha=0.25,
+        label="Prevented hospitalizations"
+    )
     # Optional infection incidence overlay
     if show_infections:  
         ax2 = ax.twinx()     
@@ -883,7 +968,7 @@ with tab_model:
             color="orange",
             alpha=0.15
         )
-        ax2.set_ylabel("Infections/day")
+        ax2.set_ylabel( "Reported infections/day")
 
         # Combine legends from both y-axes
         lines, labels = ax.get_legend_handles_labels()
@@ -891,11 +976,16 @@ with tab_model:
         ax.legend(handles=lines + lines2, labels=labels + labels2, loc='center right', fontsize=7)
         format_axes(ax2)
 
-    ax.legend(loc='center right', fontsize=7)
+    ax.legend(loc='upper right', fontsize=5)
     ax.grid(alpha=0.3)
     format_axes(ax)
     st.pyplot(fig, width="stretch")
     plt.close(fig)
+    st.caption(
+        "Observed hospitalizations are compared with the simulated hospitalization trajectory under CCP prophylaxis. "
+    )
+
+    ##
 
     # Cumulative hospitalization burden
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -914,7 +1004,7 @@ with tab_model:
         cum_hosp,
         color="black",
         linewidth=2,
-        label="Actual (no program)" #"Werkelijk (geen programma)"
+        label="Without CCP prophylaxis"  #"Werkelijk (geen programma)"
     )
 
     ax.plot(
@@ -943,15 +1033,16 @@ with tab_model:
 
     # annotation (option for dutch commented. uncomment if necessary)
     ax.text(
-        0.78,
-        0.65,
+        0.75,   # almost at right edge
+        0.1,   # almost at bottom edge
         #f"Totaal voorkomen:\n"
-        f"Total prevented:\n"
+        f"Total prevented: "
         f"{total_prevented:,.0f}\n"
-        f"({pct_prevented:.1f}%)",
+        f"({pct_prevented:.1f}% overall)\n"
+        f"({results['high_risk_hospitalization_reduction_pct']:.1f}% high-risk)",
         transform=ax.transAxes,
         ha="left",
-        va="center",
+        va="bottom",
         fontsize=5,
         bbox=dict(
             facecolor="white",
@@ -967,7 +1058,7 @@ with tab_model:
         "Cumulative hospitalizations with and without i.n. CCP" #"Cumulatieve ziekenhuisopnames met en zonder intranasaal CCP"
     )
 
-    ax.legend(fontsize=7)
+    ax.legend(fontsize=5)
     ax.grid(alpha=0.3)
 
     format_axes(ax)
@@ -989,8 +1080,34 @@ with tab_model:
         "Hospitalizations prevented": results["H_prevented"],
         "Cumulative baseline hospitalizations": cum_hosp,
         "Cumulative hospitalizations with CCP": cum_hosp_ccp,
+        "New enrollments": results["daily_enrollment"],
+        "Waiting list": results["waiting_high_risk"],
+        "Treatment starts": results["daily_treatment_starts"],
+        "Active patients": results["active_patients"]
     })
 
+    summary_export = pd.DataFrame({
+        "Metric": [
+            "High-risk population",
+            "Individuals treated",
+            "Population reached (%)",
+            "Hospitalizations prevented",
+            "Reduction in total hospitalizations (%)",
+            "Reduction in high-risk hospitalizations (%)",
+            "Remaining waiting list",
+            "Inventory utilization (%)"
+        ],
+        "Value": [
+            results["high_risk_population"],
+            results["cumulative_high_risk_treated"],
+            100 * results["high_risk_population_reached"],
+            results["total_hospitalizations_prevented"],
+            results["overall_hospitalization_reduction_pct"],
+            results["high_risk_hospitalization_reduction_pct"],
+            results["remaining_waiting_high_risk"],
+            100 * results["inventory_utilization"]
+        ]
+    })
 
     # Create an in-memory Excel workbook
     excel_buffer = BytesIO()
@@ -1008,7 +1125,13 @@ with tab_model:
 
         hosp_export.to_excel(
             writer,
-            sheet_name="Hospitalizations",
+            sheet_name="Programme",
+            index=False
+        )
+
+        summary_export.to_excel(
+            writer,
+            sheet_name="Summary",
             index=False
         )
 
@@ -1017,7 +1140,7 @@ with tab_model:
     
     # Download model results as an Excel workbook
     st.download_button(
-        label="Download hospitalization results (Excel)",
+        label="Download results (Excel)",
         data=excel_buffer,
         file_name=f"hosp_results_{pct_prevented:.1f}pct.xlsx",
         mime=(
@@ -1027,11 +1150,9 @@ with tab_model:
         key="download_hosp_results"
     )
 
+    ## 
 
-    # Hospitalizations by variant period / General population (infections) targeted per variant period
-    general_reached = st.toggle(
-        "Show general population reached",
-        value=False)
+    # Hospitalizations by variant period 
     # Define variant periods from the dominance-transition dates
     period_names = ["Wuhan"]
     period_starts = [dates.iloc[0]]
@@ -1053,30 +1174,22 @@ with tab_model:
             &
             (dates < end)
         )
-        if general_reached:
-            realized.append(np.sum(results["general_population"][mask]))
-            prevented.append(np.sum(results["general_patients"][mask]))
-            
-        else:
-            realized.append(
-                np.sum(results["H_ccp"][mask])
-            )
-            prevented.append(
-                np.sum(results["H_prevented"][mask])
-            )
+
+        realized.append(
+            np.sum(results["H_ccp"][mask])
+        )
+        prevented.append(
+            np.sum(results["H_prevented"][mask])
+        )
     # Stacked bar chart of outcomes by variant period
     fig, ax = plt.subplots(figsize=(6, 3))
     x = np.arange(len(period_names))
-    if general_reached:
-        label_realized = "Remaining infected population"
-        label_prevented = "Infected population reached"
-        ylabel = "Non-high-risk infections"
-        title = "CCP delivery to non-high-risk infected population"
-    else:
-        label_realized = "Hospitalizations prevented with i.n. CCP" #"Ziekenhuisopnames met CCP"
-        label_prevented = "Prevented hospitalizations" #"Voorkomen ziekenhuisopnames"
-        ylabel = "Hospitalizations" #"Ziekenhuisopnames"
-        title = "Hospitalizations prevented per variant period" #"Voorkomen ziekenhuisopnames per variantperiode"
+    label_realized = "Hospitalizations prevented with i.n. CCP" #"Ziekenhuisopnames met CCP"
+    label_prevented = "Prevented hospitalizations" #"Voorkomen ziekenhuisopnames"
+    ylabel = "Hospitalizations" #"Ziekenhuisopnames"
+    title = "Total hospitalizations and prevented hospitalizations by variant period" #"Voorkomen ziekenhuisopnames per variantperiode"
+
+
     # Remaining hospitalizations (or infections) after CCP
     ax.bar(
         x,
@@ -1095,16 +1208,26 @@ with tab_model:
     )
     # Annotate the prevented/reached component of each bar
     for i in range(len(period_names)):
+
+        baseline = realized[i] + prevented[i]
+
+        pct = (
+            100 * prevented[i] / baseline
+            if baseline > 0
+            else 0
+        )
+
         if prevented[i] > 0:
             ax.text(
                 x[i],
                 realized[i] + prevented[i] * 0.5,
-                f"{prevented[i]:,.0f}",
+                f"{pct:.1f}%",
                 ha="center",
                 va="center",
                 fontsize=6,
                 color="black"
             )
+
     ax.set_xticks(x)
     ax.set_xticklabels(period_names)
     ax.tick_params(
@@ -1136,15 +1259,17 @@ with tab_model:
     )
     plt.close(fig)
 
+    ##
+
     # Waterfall plot summarizing the overall impact of CCP prophylaxis
     fig, ax = plt.subplots(figsize=(6,3))
     total_hosp = np.sum(H)
     total_prevented = np.sum(results["H_prevented"])
     remaining = total_hosp - total_prevented # Hospitalizations remaining after CCP impact
     labels = [
-        "Expected\n(no CCP)",
-        "Prevented",
-        "Remaining\n(with CCP)"
+        "All\nhospitalizations",
+        "Prevented in\nhigh-risk population",
+        "All hospitalizations\nafter CCP"
     ]
     # Waterfall bar positions
     x = np.arange(3)
@@ -1152,14 +1277,14 @@ with tab_model:
     ax.bar(
         x[0],
         total_hosp,
-        color="black"
+        color="tab:gray"
     )
     # Reduction attributable to CCP prophylaxis (negative)
     ax.bar(
         x[1],
         -total_prevented,
         bottom=total_hosp,
-        color="red"
+        color="tab:green"
     )
     # Residual hospitalization burden after CCP
     ax.bar(
@@ -1212,7 +1337,7 @@ with tab_model:
     ax.text(
         0.98,
         0.95,
-        f"{pct:.1f}% reduction",
+        f"({pct:.1f}% reduction)",
         transform=ax.transAxes,
         ha="right",
         va="top",
@@ -1234,7 +1359,7 @@ with tab_model:
         labelsize=6
     )
     ax.set_title(
-        "Impact of intranasal CCP prophylaxis", 
+        "Impact of CCP prophylaxis on total hospitalizations",
         fontsize=8
     )
     ax.yaxis.set_major_formatter(
@@ -1244,6 +1369,126 @@ with tab_model:
     plt.tight_layout()
     st.pyplot(fig, width="stretch")
     plt.close(fig)
+
+    ##
+
+    # High-risk population flow waterfall
+    fig, ax = plt.subplots(figsize=(6, 3))
+
+    population = results["high_risk_population"]
+    treated = results["cumulative_high_risk_treated"]
+    remaining = results["remaining_waiting_high_risk"]
+    labels = [
+        "Eligible\nhigh-risk population",
+        "Started\nCCP prophylaxis",
+        "Not reached\nby program"
+    ]
+    x = np.arange(3)
+
+    # Entire high-risk population
+    ax.bar(
+        x[0],
+        population,
+        color="tab:gray"
+    )
+    # Population successfully reached
+    ax.bar(
+        x[1],
+        -treated,
+        bottom=population,
+        color="tab:green"
+    )
+    # Population still untreated
+    ax.bar(
+        x[2],
+        remaining,
+        color="tab:orange"
+    )
+    # Connector lines
+    ax.plot(
+        [x[0], x[1]],
+        [population, population],
+        color="gray",
+        linestyle="--"
+    )
+    ax.plot(
+        [x[1], x[2]],
+        [remaining, remaining],
+        color="gray",
+        linestyle="--"
+    )
+    # Labels
+    ax.text(
+        x[0],
+        population * 1.01,
+        f"{population:,.0f}",
+        ha="center",
+        fontsize=7
+    )
+    ax.text(
+        x[1],
+        population - treated / 2,
+        f"-{treated:,.0f}",
+        ha="center",
+        va="center",
+        fontsize=7,
+        color="white"
+    )
+    ax.text(
+        x[2],
+        remaining * 1.01,
+        f"{remaining:,.0f}",
+        ha="center",
+        fontsize=7
+    )
+    # Reach annotation
+    ax.text(
+        0.98,
+        0.95,
+        f"{100 * results['high_risk_population_reached']:.1f}% reached\n"
+        f"{results['cumulative_high_risk_treated']:,.0f} treated",
+        transform=ax.transAxes,
+        ha="right",
+        va="top",
+        bbox=dict(
+            facecolor="white",
+            alpha=0.9
+        ),
+        fontsize=7
+    )
+    ax.set_ylim(0, 1.25 * population)
+    ax.set_xticks(x)
+    ax.set_xticklabels(
+        labels,
+        fontsize=7
+    )
+    ax.set_ylabel(
+        "Individuals",
+        fontsize=8
+    )
+    ax.tick_params(
+        axis="both",
+        labelsize=6
+    )
+    ax.set_title(
+        "Reach of CCP prophylaxis in the high-risk population",
+        fontsize=8
+    )
+    ax.yaxis.set_major_formatter(
+        FuncFormatter(smart_format)
+    )
+    ax.grid(
+        axis="y",
+        alpha=0.3
+    )
+    plt.tight_layout()
+    st.pyplot(
+        fig,
+        width="stretch"
+    )
+    plt.close(fig)
+
+    ##
 
     # CCP collection requirements relative to national plasma collection capacity
     total_belgium_plasma_capacity = 1000 # a maximum of 1000 donations per day in all plasma (Belgium)
@@ -1255,11 +1500,8 @@ with tab_model:
     # Potential and realized CCP collections as a percentage of national capacity
     ax.bar(dates, potential_pct, label="Potential donations (willing and over-titer)", color="orange", 
             width=0.3, alpha=0.5)
-    # ax.axhline(y=np.mean(potential_pct), color="brown",
-    #          linestyle="--", linewidth=0.6, 
-    #          label="Average potential donations")
     ax.bar(dates, donations_pct, 
-            label="Donations (capped by capacity)", color="green", 
+            label="Collected donations (capped by capacity)", color="green", 
             width=0.3, alpha=0.8)
     # ax.axhline(y=np.mean(donations_pct), color="blue",
     #         linestyle="--", linewidth=0.6, 
@@ -1271,14 +1513,26 @@ with tab_model:
         color="red",
         linestyle="--",
         linewidth=0.4,
-        label="CCP collection capacity"
+        label="Maximum CCP collection capacity"
     )
-    ax.set_ylim([0,100])
+    ax.set_ylim([0,101])
 
-    ax.set_ylabel("% of total Belgian plasma donations (1000 per day)")
-    ax.legend(fontsize=5, loc="center right")
+    ax.set_ylabel("% of total Belgian plasma donations (max 1000/day)")
+
+    ax.text(
+        0.98,
+        0.93,
+        f"Average: "
+        f"{100*np.mean(donations_pct)/capacity_pct:.1f}%",
+        transform=ax.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=5,
+        bbox=dict(facecolor="white", alpha=0.9)
+    )
+    ax.legend(fontsize=5, loc="lower right")
     ax.grid(alpha=0.3)
-    ax.set_title("CCP collection requirements relative to Belgian plasma donation capacity")
+    ax.set_title("CCP donor recruitment relative to Belgian plasma collection capacity")
     add_variant_lines(
         ax,
         dates[0],
@@ -1288,93 +1542,98 @@ with tab_model:
     st.pyplot(fig, width="stretch")
     plt.close(fig)
 
-    # Inventory available for treatment allocation
-    # Convert doses to complete treatment courses
-    stock = np.where(
-    results["stock"] > 0,
-    results["stock"] / results["doses_per_treatment"],
-    np.nan
-    )
-
-    high_risk_stock = np.where(
-        results["high_risk_stock"] > 0,
-        results["high_risk_stock"] / results["doses_per_treatment"],
-        np.nan
-    )
-
-    general_stock = np.where(
-        results["general_stock"] > 0,
-        results["general_stock"] / results["doses_per_treatment"],
-        np.nan
-    )
+    ## 
 
     fig, ax = plt.subplots(figsize=(6, 3))
-    # Inventory expressed as complete treatment courses
-    ax.plot(dates, stock, label="Stock", color="blue", linewidth=2, alpha=0.5)
-    ax.plot(dates, high_risk_stock, label="High-risk stock", color="red", linewidth=1)
-    ax.plot(dates, general_stock, label="General-use only stock", color="green", linewidth=1)
 
-    ax.set_ylabel("Treatment courses in inventory")
-    ax.set_title("Inventory")
-    ax.legend(fontsize=7)
-    ax.grid(alpha=0.3)
-    add_variant_lines(
-        ax,
-        dates[0],
-        variant_changes
-    )    
-    format_axes(ax)
-    st.pyplot(fig, width="stretch")
-    plt.close(fig)
-
-    # CCP utilization and wastage over time
-    show_general_delivered = st.toggle(
-        "Show treatment courses delivered to general population",
-        value=False)
-    fig, ax = plt.subplots(figsize=(6, 3))
-
-    # Convert delivered and discarded doses to treatment courses
-    delivered_hr = np.where(
-        results["daily_reserved_doses_high_risk"] > 0,
-        results["daily_reserved_doses_high_risk"] / results["doses_per_treatment"],
-        np.nan
-    )
-
-    delivered_general = np.where(
-        results["daily_reserved_doses_general"] > 0,
-        results["daily_reserved_doses_general"] / results["doses_per_treatment"],
-        np.nan
-    )
-
-    discarded = np.where(
-        results["discarded_doses"] > 0,
-        results["discarded_doses"] / results["doses_per_treatment"],
-        np.nan
-    )
-
-    if show_general_delivered:
-        # General-population delivery occurs at a much larger scale
-        ax.plot(
-            dates,
-            delivered_general,
-            label="Delivered (general pop.)",
-            color="gray",
-            linewidth=0.4
-        )
-        ax.set_yscale("log")
-        ylabel = "Treatment courses/day (log scale)"
-    else:
-        ylabel = "Treatment courses/day"
-
-    # High-risk delivery and discarded inventory
-    ax.plot(dates, delivered_hr, label="Delivered (high-risk)", color="orange", linewidth=0.4)
     ax.plot(
         dates,
-        discarded,
-        label="Discarded",
-        color="red",
+        results["waiting_high_risk"],
+        color="tab:red",
+        label="Waiting list",
+        linewidth=2
+    )
+    ax.plot(
+        dates,
+        results["active_patients"],
+        color="tab:blue",
+        label="On prophylaxis",
+        linewidth=2
+    )
+    ax.plot(
+        dates,
+        np.cumsum(results["daily_treatment_starts"]),
+        "--",
+        color="tab:green",
+        label="Cumulative treated",
+        linewidth=2
+    )
+    ax.set_ylabel("Individuals")
+    ax.set_title(
+        "Demand for CCP prophylaxis vs treatment capacity"
+    )
+    ax.legend(fontsize=7)
+    ax.grid(alpha=0.3)
+
+    add_variant_lines(
+        ax,
+        dates[0],
+        variant_changes
+    )
+    format_axes(ax)
+    st.pyplot(
+        fig,
+        width="stretch"
+    )
+
+    plt.close(fig)
+
+    st.caption("Being 'on prophylaxis' means the patient started prophylaxis within the last 90 days")
+
+    ##
+    # Prophylaxis delivery
+    fig, ax = plt.subplots(figsize=(6, 3))
+    # Convert doses to treatment courses
+    available = (
+        results["available_inventory"]
+        / results["doses_per_treatment"]
+    )
+
+    remaining = (
+        results["remaining_inventory"]
+        / results["doses_per_treatment"]
+    )
+
+    delivered = (
+        results["daily_allocated_doses"]
+        / results["doses_per_treatment"]
+    )
+
+    ylabel = "Treatment courses/day"
+
+    ax.plot(
+        dates,
+        available,
+        label="Available inventory",
+        color="tab:blue",
         linewidth=0.4,
-        alpha=0.5
+        alpha=0.7
+    )
+    ax.plot(
+        dates,
+        delivered,
+        label="Delivered",
+        color="tab:orange",
+        linewidth=0.4,
+        alpha=0.7
+    )
+    ax.plot(
+        dates,
+        remaining,
+        label="Remaining inventory",
+        color="tab:green",
+        linewidth=0.4,
+        alpha=0.7
     )
         
     ax.set_ylabel(ylabel)
@@ -1388,126 +1647,81 @@ with tab_model:
     )
     format_axes(ax)
     st.pyplot(fig, width="stretch")
-
-
-    # Compare prophylaxis demand with actual treatment delivery
-    general_dd = st.toggle(
-                "Demand and delivery to the general population",
-                value=False,
-                key="dd")
-    
-    fig, ax = plt.subplots(figsize=(6, 3))
-    if general_dd:
-        title ="General population"
-        demand = results["general_demand"]
-        patients = results["general_patients"]
-        ylabel = "Infections/day (log scale)" # General-population values span several orders of magnitude
-        ax.set_yscale("log")
-    else:
-        title = "High-risk"
-        demand = results["high_risk_demand"]
-        patients = results["high_risk_patients"]
-        ylabel = "Hospitalizations/day"
-
-    # Requested versus delivered treatment courses
-    ax.fill_between(
-        dates,
-        demand,
-        label=f"{title} demand",
-        color="black",
-        alpha=0.2
-        # width=0.5
-    )
-    ax.fill_between(
-        dates,
-        patients,
-        label=f"{title} treated",
-        alpha=0.4,
-        color="red"
-        # width=0.5
-    )
-    ax.set_ylabel(ylabel)
-    ax.legend(fontsize=5, loc="upper right")
-    ax.grid(alpha=0.3)
-    ax.set_title(f"{title}: demand and delivery")
-    format_axes(ax)
-    add_variant_lines(
-        ax,
-        dates[0],
-        variant_changes
-    )
-    st.pyplot(fig, width="stretch")
     plt.close(fig)
 
-    # Inventory composition by donor variant and eligibility class
+
+    ##
+
+    # Inventory composition by donor variant
+    delivered = results["delivered_ccp_batches"]
+
+    wuhan_delivered = np.zeros(len(dates))
+    alpha_delivered = np.zeros(len(dates))
+    delta_delivered = np.zeros(len(dates))
+    omicron_delivered = np.zeros(len(dates))
+
+    for i, day in enumerate(delivered):
+        wuhan_delivered[i] = sum(
+            item["doses"]/results["doses_per_treatment"]
+            for item in day
+            if item["donor_variant"] == "Wuhan"
+        )
+        alpha_delivered[i] = sum(
+            item["doses"]/results["doses_per_treatment"]
+            for item in day
+            if item["donor_variant"] == "Alpha"
+        )
+        delta_delivered[i] = sum(
+            item["doses"]/results["doses_per_treatment"]
+            for item in day
+            if item["donor_variant"] == "Delta"
+        )
+        omicron_delivered[i] = sum(
+            item["doses"]/results["doses_per_treatment"]
+            for item in day
+            if item["donor_variant"] == "Omicron"
+        )
+
     fig, ax = plt.subplots(figsize=(6, 3))
+
     # Stack inventory by donor variant and whether units are currently
-    # eligible for high-risk or general-population allocation
+    # eligible for high-risk population allocation
     ax.stackplot(
         dates,
-
-        results["wuhan_high_risk"] / results["doses_per_treatment"],
-        results["wuhan_general"] / results["doses_per_treatment"],
-
-        results["alpha_high_risk"] / results["doses_per_treatment"],
-        results["alpha_general"] / results["doses_per_treatment"],
-
-        results["delta_high_risk"] / results["doses_per_treatment"],
-        results["delta_general"] / results["doses_per_treatment"],
-
-        results["omicron_high_risk"] / results["doses_per_treatment"],
-        results["omicron_general"] / results["doses_per_treatment"],
-
+        wuhan_delivered,
+        alpha_delivered,
+        delta_delivered,
+        omicron_delivered,
+        labels=["Wuhan","Alpha","Delta","Omicron"],
         colors=[
-            "#08306b",  # dark blue
-            "#6baed6",  # light blue
-
-            "#ad2121", 
-            "#fd6b6b",  
-
-            "#00441b",  
-            "#74c476",  
-
-            "#F7A205",  
-            "#f8fb4a"   
-        ],
-
-        labels=[
-            "Wuhan high-risk",
-            "Wuhan general",
-
-            "Alpha high-risk",
-            "Alpha general",
-
-            "Delta high-risk",
-            "Delta general",
-
-            "Omicron high-risk",
-            "Omicron general"
+            "#08306b",
+            "#ad2121",
+            "#00441b",
+            "#F7A205",
         ]
     )
-
+    
     add_variant_lines(
         ax,
         dates[0],
         variant_changes
     )
-
-    ax.set_ylabel("Treatment courses")
-    ax.legend(bbox_to_anchor=(0.4, 1.05))
+    ax.set_ylabel("Delivered CCP treatment courses ")
+    ax.set_title(
+        "Donor variant composition of delivered CCP",
+        pad=20
+    )
+    ax.legend(
+        ncol=4,
+        fontsize=5,
+        loc="lower center",
+        bbox_to_anchor=(0.5,1.02)
+    )
     ax.grid(alpha=0.3)
-
-    # Move the plotting area down to make room for the legend
-    box = ax.get_position()
-    ax.set_position([box.x0, box.y0 + box.height * 0.1,
-                    box.width, box.height * 0.9])
-    ax.set_title("Inventory composition by variant and eligibility", pad=25)
-    # Compact legend above the plot
-    ax.legend(ncol=4, fontsize=5, loc='upper center', bbox_to_anchor=(0.5, 1.15))
     format_axes(ax)
-
     st.pyplot(fig, width="stretch")
     plt.close(fig)
+    ##
 
     # Delivered plasma age/activity by day (how variant matching and inventory aging influence the characteristics of CCP units delivered)
     # y = plasma age/projected activity
@@ -1526,10 +1740,7 @@ with tab_model:
         key = "activity"
     else:
         key="age"
-    show_general = st.toggle(
-            f"{key} of delivered plasma to general population",
-            value=False,
-            key="age_var")
+
     fig, ax = plt.subplots(figsize=(6, 3))
     variant_colors = {
         "Wuhan": "#1f77b4",
@@ -1539,27 +1750,15 @@ with tab_model:
     }
     # Background shading by patient variant
     patient_variant_day = []
-    # Select deliveries to the high-risk or general population
+    # Select deliveries to the high-risk population
     patient_variant_stock_delivered = results[
-            "high_risk_patient_variant_stock_delivered"
+            "delivered_ccp_patient_variant"
         ]
     donor_variant_stock_delivered = results[
-            "high_risk_donor_variant_stock_delivered"
+            "delivered_ccp_donor_variant"
         ]
-    age_stock_delivered = results["high_risk_age_stock_delivered"]
-    activity_stock_delivered = results["high_risk_activity_stock_delivered"]
-
-    gen_high = "high-risk population"
-    if show_general:
-        patient_variant_stock_delivered = results[
-                "general_patient_variant_stock_delivered"
-            ]
-        donor_variant_stock_delivered = results[
-                "general_donor_variant_stock_delivered"
-            ]
-        age_stock_delivered = results["general_age_stock_delivered"]
-        activity_stock_delivered = results["general_activity_stock_delivered"]
-        gen_high = "general population"
+    age_stock_delivered = results["delivered_ccp_age"]
+    activity_stock_delivered = results["delivered_ccp_activity"]
     
     for variants in patient_variant_stock_delivered:
         if len(variants) == 0:
@@ -1648,12 +1847,25 @@ with tab_model:
             c=color,
             label=variant
         )
-    ax.set_ylabel(
-        f"{key} of delivered CCP plasma (days)"
-    )
-    ax.set_title(
-        f"Delivered plasma {key} ({gen_high})\n"
-        "point color = donor variant, background = patient variant"
+    if show_activity:
+        ax.set_ylabel(
+            "Projected CCP activity"
+        )
+        ax.axhline(
+            y=minimum_usable_activity,
+            color="red",
+            linestyle="--",
+            linewidth=0.5,
+            label="Minimum usable activity"
+        )
+    else:
+        ax.set_ylabel(
+            "CCP age at deployment (days)"
+        )
+
+        ax.set_title(
+        f"Delivered CCP {key}\n"
+        "Point color = donor variant, background = circulating variant"
     )
     ax.grid(
         alpha=0.3
@@ -1666,12 +1878,7 @@ with tab_model:
     ax.legend(
         fontsize=5,
         loc="lower right"
-    )
-    if show_general:
-        ax.legend(
-            fontsize=5,
-            loc="lower left"
-        )        
+    )      
     format_axes(ax)
     st.pyplot(
         fig,
@@ -1679,50 +1886,18 @@ with tab_model:
     )
     plt.close(fig)
 
-    # Coverage, efficacy and adoption dynamics
-    # Effective coverage combines treatment coverage with CCP activity
-    fig, ax = plt.subplots(figsize=(6, 3))
-    ax.plot(
-        dates,
-        results["coverage_effective"],
-        label="Effective coverage", 
-        linewidth=0.5
-    )
-    # Mean efficacy of CCP delivered to high-risk patients
-    ax.plot(
-        dates,
-        results["high_risk_treatment_efficacy"],
-        "--",
-        label="High-risk treatment efficacy", 
-        linewidth=0.4,
-        alpha=0.5
-    )
-    # Hide periods with no general-population delivery
-    general_eff = np.where(
-        results["general_treatment_efficacy"] > 0,
-        results["general_treatment_efficacy"],
-        np.nan
-    )
+    ##
 
-    if np.any(~np.isnan(general_eff)):
-        # Mean efficacy of CCP delivered to the general population
-        ax.plot(
-            dates,
-            general_eff,
-            "--",
-            label="General treatment efficacy",
-            linewidth=0.4,
-            alpha=0.5
-        )
-    # Average efficacy of all CCP units currently in inventory
+    # Access and coverage dynamics
+    fig, ax = plt.subplots(figsize=(6, 3))
+
     ax.plot(
         dates,
-        results["mean_stock_efficacy"],
-        ":",
-        label="Mean stock efficacy", 
+        results["waiting_list_coverage"],
+        label="Waiting-list coverage",
         linewidth=1
     )
-    # Prophylaxis uptake over time
+
     ax.plot(
         dates,
         results["adoption"],
@@ -1731,29 +1906,69 @@ with tab_model:
         label="Adoption",
         linewidth=1
     )
-    # Highlight periods where demand exceeds available supply
+
     ax.fill_between(
-    dates,
-    0,
-    1,
-    where=results["supply_limited"].astype(bool),
-    color="red",
-    alpha=0.1,
-    label="Supply limited"
+        dates,
+        0,
+        1,
+        where=results["supply_limited"].astype(bool),
+        color="red",
+        alpha=0.1,
+        label="Supply limited"
     )
-    ax.set_ylabel("Fraction (activity)")
-    ax.set_ylim(0,1.1)
-    ax.set_position([box.x0, box.y0 + box.height * 0.1,
-                    box.width, box.height * 0.9])
-    ax.set_title("Coverage, efficacy and adoption", pad=25)
-    ax.legend(ncol=4, fontsize=5, loc='upper center', bbox_to_anchor=(0.5, 1.15))
+
+    ax.set_ylabel("Fraction")
+    ax.set_ylim(0, 1.1)
+
+    ax.set_title("Access and demand fulfillment", pad=20)
+
+    ax.legend(
+        fontsize=7,
+        loc="upper center",
+        ncol=3,
+        bbox_to_anchor=(0.5, 1.15)
+    )
+
     ax.grid(alpha=0.3)
+
     add_variant_lines(
         ax,
         dates[0],
         variant_changes
     )
+
     format_axes(ax)
+
+    st.pyplot(fig, width="stretch")
+    plt.close(fig)
+
+    ##
+
+    # CCP efficacy dynamics
+    fig, ax = plt.subplots(figsize=(6, 3))
+
+    ax.plot(
+        dates,
+        results["delivered_ccp_efficacy"],
+        label="Treatment efficacy",
+        linewidth=1.2
+    )
+
+    ax.set_ylabel("Treatment Efficacy")
+    ax.set_ylim(0, 1.1)
+
+    ax.set_title("CCP efficacy dynamics", pad=20)
+
+    ax.grid(alpha=0.3)
+
+    add_variant_lines(
+        ax,
+        dates[0],
+        variant_changes
+    )
+
+    format_axes(ax)
+
     st.pyplot(fig, width="stretch")
     plt.close(fig)
 
@@ -1773,67 +1988,77 @@ with tab_model:
 
     report = pd.DataFrame({
         "Metric": [
-            "Total number of donors",
-            "Total number of donations",
+
+            # Population impact
+            "High-risk population",
+            "Individuals enrolled",
+            "Individuals treated",
+            "Population reached",
+            "Remaining waiting list",
+            "Peak waiting list",
+            "Population still untreated",
+
+            # Hospitalization outcomes
+            "Total hospitalizations",
+            "Estimated high-risk hospitalizations",
+            "Hospitalizations prevented",
+            "Reduction in all hospitalizations",
+            "Reduction in high-risk hospitalizations",
+
+            # Supply performance
+            "Participating donors",
+            "Total donations",
             "Average donations per donor",
-            "Total treatment courses produced",
-            "Total treatment courses delivered",
-            "Total treatment courses delivered (high-risk)",
-            "Total treatment courses delivered (general)",
-            "Total treatment courses discarded (expiry/low activity)",
-            "Remaining treatment courses at end of simulation",
-            "Average inventory",
+            "Treatment courses produced",
+            "Treatment courses delivered",
+            "Inventory utilization",
+            "Supply-limited days",
+            "No-stock days",
+
+            # Inventory
+            "Remaining treatment courses",
             "Peak inventory",
-            "Peak high-risk inventory",
-            "Peak general inventory",
-            "Average high-risk coverage",
-            "Peak high-risk coverage",
-            "Stockout days",
-            "% days supply limited",
-            "Peak high-risk demand",
-            "Peak high-risk treatment starts",
-            "Peak general users",
-            "Peak daily production",
-            "Maximum daily hospitalization reduction"
+
+            # Treatment quality
+            "Mean delivered efficacy",
+            "Hospitalizations prevented per 1,000 treated individuals"
         ],
+
         "Value": [
-            f"{summary['total_donors']:,.0f}",
-            f"{summary['total_donations']:,.0f}",
-            f"{results['average_donations_per_participating_donor']:,.2f}",
 
-            f"{summary['total_produced'] / doses_per_treatment:,.0f}",
+            # Population impact
+            f"{results['high_risk_population']:,.0f}",
+            f"{results['total_enrollment']:,.0f}",
+            f"{results['cumulative_high_risk_treated']:,.0f}",
+            f"{100 * results['high_risk_population_reached']:.2f}%",
+            f"{results['remaining_waiting_high_risk']:,.0f}",
+            f"{results['peak_waiting_high_risk']:,.0f}",
+            f"{results['unmet_population_pct']:.2f}%",
 
-            f"{summary['total_delivered'] / doses_per_treatment:,.0f}",
-            f"{summary['total_delivered_high_risk'] / doses_per_treatment:,.0f}",
-            f"{summary['total_delivered_general'] / doses_per_treatment:,.0f}",
+            # Hospitalization outcomes
+            f"{results['total_hospitalizations']:,.0f}",
+            f"{results['estimated_high_risk_hospitalizations']:,.0f}",
+            f"{results['total_hospitalizations_prevented']:,.0f}",
+            f"{results['overall_hospitalization_reduction_pct']:.2f}%",
+            f"{results['high_risk_hospitalization_reduction_pct']:.2f}%",
 
-            f"{summary['total_discarded'] / doses_per_treatment:,.0f}",
+            # Supply performance
+            f"{results['participating_donors']:,.0f}",
+            f"{np.sum(results['daily_donations']):,.0f}",
+            f"{results['average_donations_per_participating_donor']:.2f}",
+            f"{np.sum(results['daily_production']) / results['doses_per_treatment']:,.0f}",
+            f"{results['cumulative_high_risk_treated']:,.0f}",
+            f"{100 * results['inventory_utilization']:.1f}%",
+            f"{np.sum(results['supply_limited'])}",
+            f"{results['no_stock_days']}",
 
-            f"{results['remaining_doses'] / doses_per_treatment:,.0f}",
+            # Inventory
+            f"{results['remaining_doses'] / results['doses_per_treatment']:,.0f}",
+            f"{np.max(results['remaining_inventory']) / results['doses_per_treatment']:,.0f}",
 
-            f"{summary['average_stock'] / doses_per_treatment:,.0f} treatment courses",
-
-            f"{summary['maximum_stock'] / doses_per_treatment:,.0f} treatment courses",
-            f"{summary['maximum_high_risk_stock'] / doses_per_treatment:,.0f} treatment courses",
-            f"{summary['maximum_general_stock'] / doses_per_treatment:,.0f} treatment courses",
-
-            f"{100 * summary['average_coverage']:.1f}%",
-
-            f"{100 * summary['peak_coverage']:.1f}%",
-
-            f"{summary['stockout_days']}",
-
-            f"{100 * summary['fraction_supply_limited']:.1f}%",
-
-            f"{summary['peak_high_risk_demand']:.0f} patients/day",
-
-            f"{summary['peak_treatment_starts']:.0f} patients/day",
-            f"{summary['peak_general_users']:.0f} patients/day",
-
-            f"{summary['peak_daily_production'] / doses_per_treatment:.0f} treatments/day",
-
-            f"{summary['max_reduction_pct']:.1f}%"
-
+            # Treatment quality
+            f"{np.mean(results['delivered_ccp_efficacy'][results['delivered_ccp_efficacy'] > 0]):.3f}",
+            f"{1000 * results['total_hospitalizations_prevented'] / max(results['cumulative_high_risk_treated'],1):.1f}"
         ]
     })
 
@@ -1907,19 +2132,15 @@ with tab_sensitivity:
 
     x_values = ranges[parameter]
     prevented = []
-    general = []
     for value in x_values: # Vary one parameter while holding all others constant
         # Start from the baseline scenario
         test_potential_donor_rate = potential_donor_rate
         test_initial_ccp_activity = initial_ccp_activity
-        test_high_risk_use_threshold = high_risk_use_threshold
         test_minimum_usable_activity = minimum_usable_activity
         test_max_storage_age = max_storage_age
         test_dose = dose_volume
         test_donations_per_donor = donations_per_donor
         test_capacity = capacity_per_day
-        test_release_threshold = release_threshold
-        test_release_fraction = release_fraction
         test_A_max = A_max
         test_t_start = t_start
         test_rollout = T_rollout
@@ -1930,9 +2151,6 @@ with tab_sensitivity:
 
         elif parameter == "Initial CCP activity":
                     test_initial_ccp_activity = value
-
-        elif parameter == "High-risk usage activity threshold":
-            test_high_risk_use_threshold = value
 
         elif parameter == "Minimum usable activity":
             test_minimum_usable_activity = value
@@ -1950,12 +2168,6 @@ with tab_sensitivity:
         elif parameter == "Maximum donations/day":
             test_capacity = value
 
-        elif parameter == "Release threshold":
-            test_release_threshold = value
-
-        elif parameter == "Release fraction":
-            test_release_fraction = value
-
         elif parameter == "Maximum adoption":
             test_A_max = value
 
@@ -1966,18 +2178,15 @@ with tab_sensitivity:
             test_rollout = value
 
         # Re-run the model with the modified parameter value
-        results_sens = run_model(
+        results_sens = run_model_high_risk(
             H,
             I,
             variant_changes,
             initial_ccp_activity=test_initial_ccp_activity,
-            high_risk_use_threshold=test_high_risk_use_threshold, #
             minimum_usable_activity=test_minimum_usable_activity,
             max_storage_age=test_max_storage_age, #
             A_max=test_A_max, #
             capacity_per_day=test_capacity, #
-            release_threshold=test_release_threshold, #
-            release_fraction=test_release_fraction, #
             treatment_duration=treatment_duration,
             potential_donor_rate=test_potential_donor_rate,
             over_titre_donor_rate=over_titre_donor_rate,
@@ -1998,7 +2207,6 @@ with tab_sensitivity:
         prevented.append(
             np.sum(results_sens["H_prevented"])
         )
-        general.append(np.sum(results_sens["general_patients"]))
 
     # Total hospitalization reduction across the parameter range
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -2014,24 +2222,6 @@ with tab_sensitivity:
     ax.set_title(
         f"Sensitivity to {parameter}"
     )
-    ax.set_xticks(x_values)
-    ax.grid(alpha=0.3)
-    format_axes(ax, False)
-    st.pyplot(fig, width="stretch")
-    plt.close(fig)
-
-    # Total general-population treatment allocation across the parameter range
-    fig, ax = plt.subplots(figsize=(6, 3))
-    ax.plot(
-        x_values,
-        general,
-        marker="o"
-    )
-    ax.set_xlabel(parameter)
-    ax.set_ylabel(
-        "Total general population reached"
-    )
-
     ax.set_xticks(x_values)
     ax.grid(alpha=0.3)
     format_axes(ax, False)
