@@ -48,7 +48,6 @@ def run_model_high_risk(
     # become available for the target subgroups.
 
     total_hospitalizations = np.sum(H)
-    high_risk_share_hospitalizations = 0.85  # placeholder for how many of the hospitalizations came from the high-risk population
 
     # Subgroup selection
     #
@@ -379,7 +378,7 @@ def run_model_high_risk(
 
     estimated_high_risk_hospitalizations = (
         total_hospitalizations
-        * high_risk_share_hospitalizations
+        * target_hospitalization_share
     )
 
     high_risk_hospitalization_reduction_pct = (
@@ -425,7 +424,7 @@ def run_model_high_risk(
 
         # Target-population hospitalization assumptions
         "hospitalization_risk_target_population": hospitalization_risk_target_population, # Approximate hospitalization risk assigned to an individual in the selected target population.
-        "high_risk_share_hospitalizations": high_risk_share_hospitalizations, # Assumed proportion of observed hospitalizations attributable to the selected target population.
+        "target_hospitalization_share": target_hospitalization_share, # Assumed proportion of observed hospitalizations attributable to the selected target population.
         "high_risk_hospitalization_reduction_pct": high_risk_hospitalization_reduction_pct, # Percentage of high-risk hospitalizations prevented by prophylaxis.
         "estimated_high_risk_hospitalizations": estimated_high_risk_hospitalizations, # Estimated hospitalizations occurring within the selected target population.
 

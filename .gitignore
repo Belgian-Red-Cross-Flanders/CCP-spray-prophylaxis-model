@@ -181,8 +181,5 @@ cython_debug/
 .cursorindexingignore
 
 
-# Outputs of this projects
-.png
-.drawio
-.xlsx
+# Outputs of this project
 outputs/

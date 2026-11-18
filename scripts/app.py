@@ -455,8 +455,8 @@ with tab_model:
     capacity_per_day = st.sidebar.slider(
         "Maximum donations/day",
         min_value=10,
-        max_value=1000,
-        value=100,
+        max_value=2000,
+        value=1000,
         step=10
     )
 
@@ -2072,14 +2072,11 @@ with tab_sensitivity:
     # Parameter ranges explored in the one-way sensitivity analysis
     parameters_dict = { "Potential donor rate": [0.01, 1.0],
                         "Initial CCP activity": [0.1, 1.0],
-                        "High-risk usage activity threshold": [0.1, 0.6],
                         "Minimum usable activity": [0.01, 0.5],
                         "Max storage age": [30, 500],
                         "Dose volume per nostril": [100/ 500000, 600/ 500000],
                         "Donations per donor": [1, 10],
-                        "Maximum donations/day": [10, 1000],
-                        "Release threshold": [0.01, 1.0],
-                        "Release fraction": [0.01, 1.0],
+                        "Maximum donations/day": [10, 1800],
                         "Maximum adoption": [0.01, 1.00],
                         "Start time": [0, 200],
                         "Rollout time": [10, 400]
