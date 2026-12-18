@@ -1,5 +1,8 @@
-streamlit
-pandas
-numpy
-matplotlib
-openpyxl 
+# Packages the Streamlit app needs (this is the file Streamlit Cloud installs).
+# The app only reads the precomputed results in outputs/app/, so it does not need Covasim.
+# To run the model itself, install requirements-model.txt instead.
+streamlit==1.59.2
+pandas==3.0.3
+numpy==2.5.0
+matplotlib==3.11.0
+openpyxl==3.1.5

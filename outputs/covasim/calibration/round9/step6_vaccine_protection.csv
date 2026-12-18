@@ -1,0 +1,12 @@
+variant,dose,days,outcome,braeye,"0.05 (1/fold, Covasim convention, used)",0.10,0.22 (1/sqrt(fold))
+delta,primary,0-50,VEi,80,72.177025,72.18534,72.232056
+delta,primary,100-150,VEi,55,59.93767,59.936153,59.938152
+delta,booster,0-50,VEi,85,84.691734,84.71161,84.673134
+delta,primary,0-50,VEh,93,92.33672,92.33903,92.35425
+delta,booster,0-50,VEh,96,95.954666,95.96106,95.94928
+omicron_like,primary,0-50,VEi,33,52.22181,61.059185,70.07399
+omicron_like,primary,100-150,VEi,17,44.71684,48.80158,56.902508
+omicron_like,booster,0-50,VEi,50,70.2842,78.059296,85.611084
+omicron_like,booster,100-150,VEi,20,58.00044,65.84459,74.605446
+omicron_like,booster,0-50,VEh,87,91.80798,94.112976,96.25952
+omicron_like,booster,100-150,VEh,73,87.854,90.38179,93.068275

@@ -1,3 +1,5 @@
+# Cleans the raw Sciensano files in data_raw/ into data_processed/ (daily hospital admissions and cases
+# by age), which the calibration reads. Download instructions: data_raw/README.md.
 import pandas as pd
 import matplotlib.pyplot as plt
 

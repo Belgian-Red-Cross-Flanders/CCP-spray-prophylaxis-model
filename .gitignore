@@ -181,5 +181,32 @@ cython_debug/
 .cursorindexingignore
 
 
-# Outputs of this project
-outputs/
+# Claude settings
+.claude/
+
+# Files no longer used (kept locally only; see archive/README.md)
+archive/
+
+# Outputs of this project: only those the paper, the appendix and the app need
+#   outputs/app/                            data of the app (made by scripts/app_data.py)
+#   outputs/covasim/belgium_100000.ppl      synthetic population used by every simulation
+#   outputs/covasim/calibration/round9/     fitted parameters, calibration and validation figures (appendix)
+#   outputs/covasim/calibration/fitted_params.json  default parameter file (= round 9)
+#   outputs/covasim/scenarios/v10/          tables and figures of the paper (the runs in v10/round9/ are too large)
+outputs/*
+!outputs/app/
+!outputs/covasim/
+outputs/covasim/*
+!outputs/covasim/belgium_100000.ppl
+!outputs/covasim/calibration/
+outputs/covasim/calibration/*
+!outputs/covasim/calibration/round9/
+!outputs/covasim/calibration/fitted_params.json
+!outputs/covasim/scenarios/
+outputs/covasim/scenarios/*
+!outputs/covasim/scenarios/v10/
+outputs/covasim/scenarios/v10/round9/
+# Input data: not redistributed; data_raw/README.md says where to download each file
+data_raw/*
+!data_raw/README.md
+data_processed/

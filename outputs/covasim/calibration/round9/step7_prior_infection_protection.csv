@@ -1,0 +1,6 @@
+immunity,months,outcome,data,sev_imm_odds fitted (3.0),sev_imm_odds 1,sev_imm_odds 3,sev_imm_odds 10,sev_imm_odds 30
+prior infection,3,infection,65.2,60.65968,68.78938,60.65968,56.191093,61.574963
+prior infection,12,infection,24.7,3.266353,5.0664377,3.266353,3.1672368,4.439774
+prior infection,3,hospitalization,82.5,92.306725,88.60565,92.306725,96.754654,98.994385
+prior infection,12,hospitalization,74.6,75.71404,58.79695,75.71404,90.34862,96.49581
+hybrid,any,hospitalization,95.0,94.68088,89.24999,94.68088,97.92409,99.26318

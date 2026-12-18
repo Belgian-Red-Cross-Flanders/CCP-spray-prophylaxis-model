@@ -1,0 +1,11 @@
+period,data,model,model/data
+Mar-Jun 2020,9721,1082,0.11
+Jul 2020-19 Feb 2021,12405,4136,0.33
+Alpha,3154,3169,1.0
+Delta,3066,3788,1.24
+"Omicron, to Mar 2022",2465,5720,2.32
+"Omicron, Apr-Sep 2022",1836,696,0.38
+"Omicron, Oct 2022-Jan 2023",901,3440,3.82
+"Omicron, Feb-Jun 2023",790,928,1.17
+"Omicron, all",5992,10783,1.8
+Total,34338,22958,0.67

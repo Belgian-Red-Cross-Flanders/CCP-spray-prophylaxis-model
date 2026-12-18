@@ -1,0 +1,7 @@
+# Everything needed to run the model, the calibration and the analyses of the paper.
+# Python 3.14 (developed and run on 3.14.3).
+-r requirements.txt
+covasim==3.1.8
+sciris==3.3.0
+optuna==5.1.0
+scipy==1.18.0
